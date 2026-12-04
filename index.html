@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>グラフ拡大ビューア</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 計測ツール。静かで正確、指で操作しやすい。
+   IDEA: 路線図のように太い線と駅（データ点）を、指で寄って読む。
+   PICTURE: 画面の主役は大きなグラフそのもの。下に全体マップ。
+   COLOUR and TYPE: 白地、赤・青・琥珀・緑の系列色、黒文字。Figtree + Noto Sans JP。
+   LAYOUT: タイトル→読み取り値→グラフ→全体マップ→操作ボタン→データ読込。 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6470,#9aa4b2);--line:light-dark(#e4e7ec,#232a33);--panel:light-dark(#f4f6f9,#161b22);--acc:light-dark(#0a5cff,#5b93ff);--grid:light-dark(#eef0f3,#1c222b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(14px,3vw,36px) max(4vw,12px)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+h1 span{display:inline-block;width:.7em;height:.7em;border-radius:50%;border:.16em solid #e6261f;margin-right:.3em;vertical-align:.02em}
+.lead{color:var(--mute);margin:0 0 14px;max-width:70ch}
+.read{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;min-height:30px;padding:4px 2px;font-variant-numeric:tabular-nums}
+.read b{font-size:18px}.read .x{color:var(--mute)}.read i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.read .hint{color:var(--mute);font-size:14px}
+.chart{position:relative;height:clamp(320px,58vh,580px);border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--bg)}
+.chart canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.ov{position:relative;height:58px;margin-top:8px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.ov canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.ovl{font-size:13px;color:var(--mute);margin:4px 2px 0}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden}
+.seg button{border:0;border-radius:0;margin:0}
+.seg button+button{border-left:1.5px solid var(--ink)}
+button,.file{font:600 15px/1 Figtree,"Noto Sans JP",sans-serif;min-height:44px;padding:0 16px;border:1.5px solid var(--ink);border-radius:999px;background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chip{border-color:var(--c)}.chip i{width:12px;height:12px;border-radius:50%;background:var(--c)}
+.chip[aria-pressed=false]{opacity:.45;background:var(--bg);color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--c)}
+.yr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;padding:10px 12px;background:var(--panel);border-radius:12px}
+.yr label{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
+input[type=number]{font:16px Figtree,sans-serif;width:110px;min-height:44px;padding:0 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);text-align:right}
+details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
+textarea{width:100%;min-height:140px;font:14px/1.4 ui-monospace,Menlo,monospace;padding:10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+.file input{display:none}
+.note{font-size:13px;color:var(--mute)}
+.msg{font-size:14px;margin-left:4px}
+ul.help{margin:6px 0 0;padding-left:1.2em;color:var(--mute);font-size:14px}
+@media(max-width:600px){button,.file{padding:0 13px;font-size:14px}.bar{gap:6px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1><span></span>グラフ拡大ビューア</h1>
+<p class="lead">小さい値（500〜1,000 など）の部分だけを、スマホでも指で広げて読めるグラフ。縦軸は表示している範囲に自動で合わせます。</p>
+
+<div class="read" id="read"><span class="hint">グラフをタップすると値が出ます。2本指で拡大、1本指で移動、ダブルタップで全体に戻ります。</span></div>
+<div class="chart" id="chart"><canvas id="cv" aria-label="グラフ" role="img"></canvas></div>
+<div class="ov" id="ovw"><canvas id="ov" aria-label="全体マップ"></canvas></div>
+<p class="ovl">全体マップ：なぞると表示位置が動きます</p>
+
+<div class="bar">
+  <div class="seg" role="group" aria-label="操作モード">
+    <button id="mPan" aria-pressed="true">指で移動</button><button id="mBox" aria-pressed="false">囲んで拡大</button>
+  </div>
+  <button id="bUndo">一つ戻る</button>
+  <button id="bAll">全体表示</button>
+</div>
+
+<div class="yr">
+  <div class="seg" role="group" aria-label="縦軸">
+    <button id="yAuto" aria-pressed="true">縦軸 自動</button><button id="yFix" aria-pressed="false">固定</button>
+  </div>
+  <button id="yLog" aria-pressed="false">対数目盛</button>
+  <label>下限 <input type="number" id="yMin" inputmode="decimal"></label>
+  <label>上限 <input type="number" id="yMax" inputmode="decimal"></label>
+  <button id="yApply">この範囲で見る</button>
+</div>
+
+<div class="chips" id="chips" aria-label="表示する系列"></div>
+
+<details id="dataBox">
+  <summary>データを読み込む（CSV・貼り付け）</summary>
+  <p class="note">1列目＝横軸（時刻・番号など）、2列目以降＝値。カンマ・タブ・スペース区切り、1行目が見出しでも可。値だけ1列でも読めます。</p>
+  <div class="bar" style="margin-top:6px">
+    <label class="file">ファイルを選ぶ<input type="file" id="file" accept=".csv,.txt,.tsv,text/*"></label>
+    <button id="bParse">貼り付けた内容を表示</button>
+    <button id="bSample">見本データに戻す</button>
+    <span class="msg" id="msg" role="status"></span>
+  </div>
+  <textarea id="ta" placeholder="時刻,系列A,系列B&#10;0,8200,520&#10;1,8350,610&#10;..." style="margin-top:10px"></textarea>
+  <ul class="help">
+    <li>パソコン：ホイールで横に拡大、Shift＋ホイールで縦に拡大、ドラッグで移動。</li>
+    <li>「囲んで拡大」：見たい部分を四角くなぞると、そこだけが画面いっぱいになります。</li>
+    <li>大きい系列を消すと、縦軸が残りの小さい系列に合わせて広がります。</li>
+  </ul>
+</details>
+<p class="note" style="margin-top:14px">最初に表示しているのは見本データです。データはこの端末のブラウザ内だけで処理されます。</p>
+</div>
+
+<script>
+{
+const COLORS=['#e6261f','#0a5cff','#ffb400','#00a05a','#8a3ffc','#ff6f00','#00a3c4','#d12771'];
+const $=id=>document.getElementById(id);
+const cv=$('cv'),ctx=cv.getContext('2d'),ov=$('ov'),octx=ov.getContext('2d');
+let D=null; // {xs:[], labels:[]|null, series:[{name,ys,on}]}
+let V={x0:0,x1:1,y0:0,y1:1}, yMode='auto', logY=false, mode='pan', hist=[], tapI=null;
+
+// ---------- data ----------
+function sample(){
+  let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;
+  const n=720,xs=[],a=[],b=[],c=[];
+  let va=8600,vb=1400,vc=480;
+  for(let i=0;i<n;i++){
+    xs.push(i);
+    va+= (r()-.5)*180 + (9000-va)*.02; if(i>300&&i<340) va+=60;
+    vb+= (r()-.5)*90 + (1500-vb)*.03 + (i%180===90?700:0);
+    vc+= (r()-.5)*40 + (520-vc)*.05 + (i===450?380:0) + (i>200&&i<215?25:0);
+    a.push(Math.round(va));b.push(Math.round(vb));c.push(Math.max(0,Math.round(vc)));
+  }
+  const labels=xs.map(i=>{const m=8*60+i;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')});
+  return {xs,labels,series:[{name:'高い系列',ys:a,on:true},{name:'中くらい',ys:b,on:true},{name:'低い系列',ys:c,on:true}]};
+}
+function parse(txt){
+  const rows=txt.trim().split(/\r?\n/).map(l=>l.trim()).filter(Boolean).map(l=>l.split(/\s*[,\t;]\s*|\s+/));
+  if(!rows.length) throw new Error('データがありません');
+  const isNum=v=>v!==''&&isFinite(+v);
+  let head=null;
+  if(rows[0].some(v=>!isNum(v))&&rows.length>1&&rows[1].slice(1).every(isNum)) head=rows.shift();
+  const cols=Math.max(...rows.map(r=>r.length));
+  let xs=[],labels=null,series=[];
+  if(cols===1){
+    xs=rows.map((_,i)=>i);
+    series=[{name:head?head[0]:'値',ys:rows.map(r=>+r[0]),on:true}];
+  }else{
+    const firstNum=rows.every(r=>isNum(r[0]));
+    const asc=firstNum&&rows.every((r,i)=>i===0||+r[0]>=+rows[i-1][0]);
+    if(asc){xs=rows.map(r=>+r[0])}else{xs=rows.map((_,i)=>i);labels=rows.map(r=>r[0])}
+    for(let c=1;c<cols;c++) series.push({name:head&&head[c]?head[c]:'系列'+c,ys:rows.map(r=>isNum(r[c])?+r[c]:NaN),on:true});
+  }
+  if(xs.length<2) throw new Error('2行以上必要です');
+  return {xs,labels,series};
+}
+function load(d,save){
+  D=d;hist=[];tapI=null;yMode='auto';
+  if(save) try{localStorage.setItem('gzv-data',JSON.stringify({xs:d.xs,labels:d.labels,series:d.series.map(s=>({name:s.name,ys:s.ys}))}))}catch(e){}
+  chips();full();
+}
+
+// ---------- scales ----------
+const T=v=>logY?Math.log10(Math.max(v,1e-3)):v, U=t=>logY?10**t:t;
+function lo(x){let a=0,b=D.xs.length-1;while(a<b){const m=(a+b)>>1;D.xs[m]<x?a=m+1:b=m}return a}
+function hi(x){let a=0,b=D.xs.length-1;while(a<b){const m=(a+b+1)>>1;D.xs[m]>x?b=m-1:a=m}return a}
+function fitY(x0,x1){
+  let mn=Infinity,mx=-Infinity;const i0=Math.max(0,lo(x0)-1),i1=Math.min(D.xs.length-1,hi(x1)+1);
+  for(const s of D.series){if(!s.on)continue;for(let i=i0;i<=i1;i++){const v=s.ys[i];if(!isFinite(v)||(logY&&v<=0))continue;const t=T(v);if(t<mn)mn=t;if(t>mx)mx=t}}
+  if(!isFinite(mn)){mn=0;mx=1}
+  if(mx-mn<1e-9){mn-=1;mx+=1}
+  const p=(mx-mn)*.08;return [mn-p,mx+p];
+}
+function globalY(){ // 固定: 0〜全体最大（今のソフト相当）
+  let mx=-Infinity,mn=Infinity;for(const s of D.series)if(s.on)for(const v of s.ys)if(isFinite(v)){if(v>mx)mx=v;if(v<mn)mn=v}
+  if(!isFinite(mx)){mx=1;mn=0}
+  if(logY) return [T(Math.max(mn,1))-.05,T(mx)+.05];
+  return [Math.min(0,mn),mx*1.05||1];
+}
+function full(){V.x0=D.xs[0];V.x1=D.xs[D.xs.length-1];applyY();draw()}
+function applyY(){if(yMode==='auto'){[V.y0,V.y1]=fitY(V.x0,V.x1)}else if(yMode==='fix'){[V.y0,V.y1]=globalY()}}
+function clampX(){
+  const a=D.xs[0],b=D.xs[D.xs.length-1],minW=(b-a)/Math.max(D.xs.length,2)*3;
+  let w=Math.max(minW,Math.min(b-a,V.x1-V.x0));
+  if(V.x0<a){V.x0=a}if(V.x0+w>b){V.x0=b-w}V.x1=V.x0+w;
+}
+function push(){hist.push({...V,yMode});if(hist.length>60)hist.shift()}
+
+// ---------- ticks / format ----------
+function niceStep(span,n){const raw=span/n,p=10**Math.floor(Math.log10(raw)),e=raw/p;return (e>=7.5?10:e>=3.5?5:e>=1.5?2:1)*p}
+function fmt(v){const a=Math.abs(v);if(a>=1e6)return (v/1e6).toFixed(a>=1e7?0:1)+'M';if(a>=1e4)return Math.round(v).toLocaleString('ja-JP');if(a>=100)return String(Math.round(v));if(a>=1)return (+v.toFixed(2)).toString();return (+v.toPrecision(3)).toString()}
+function yTicks(n){
+  if(!logY){const st=niceStep(V.y1-V.y0,n),out=[];for(let t=Math.ceil(V.y0/st)*st;t<=V.y1+1e-9;t+=st)out.push([t,t]);return out}
+  const out=[];for(let d=Math.floor(V.y0);d<=Math.ceil(V.y1);d++)for(const m of (V.y1-V.y0<2.5?[1,2,5]:[1])){const t=Math.log10(m)+d;if(t>=V.y0&&t<=V.y1)out.push([t,U(t)])}
+  if(out.length<3){const st=niceStep(V.y1-V.y0,n);out.length=0;for(let t=Math.ceil(V.y0/st)*st;t<=V.y1;t+=st)out.push([t,U(t)])}
+  return out;
+}
+const xLabel=x=>{if(D.labels){const i=Math.round(x);return D.labels[Math.max(0,Math.min(D.labels.length-1,i))]??''}return fmt(x)};
+
+// ---------- draw ----------
+const probe=document.createElement('i');probe.style.display='none';document.body.append(probe);
+const css=n=>{probe.style.color='var('+n+')';return getComputedStyle(probe).color};
+let P={l:58,r:12,t:12,b:28,w:0,h:0},box=null;
+function size(c,g){const dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;if(c.width!==Math.round(w*dpr)||c.height!==Math.round(h*dpr)){c.width=Math.round(w*dpr);c.height=Math.round(h*dpr)}g.setTransform(dpr,0,0,dpr,0,0);return [w,h]}
+const px=x=>P.l+(x-V.x0)/(V.x1-V.x0)*P.w, py=t=>P.t+(1-(t-V.y0)/(V.y1-V.y0))*P.h;
+function lines(g,x0,x1,X,Y,W,lw){
+  const i0=Math.max(0,lo(x0)-1),i1=Math.min(D.xs.length-1,hi(x1)+1),n=i1-i0+1,step=n>W*2?(n/(W*2)):1;
+  D.series.forEach((s,k)=>{if(!s.on)return;g.strokeStyle=COLORS[k%COLORS.length];g.lineWidth=lw;g.lineJoin='round';g.beginPath();let pen=false;
+    if(step===1){for(let i=i0;i<=i1;i++){const v=s.ys[i];if(!isFinite(v)||(logY&&v<=0)){pen=false;continue}const X1=X(D.xs[i]),Y1=Y(T(v));pen?g.lineTo(X1,Y1):g.moveTo(X1,Y1);pen=true}}
+    else{for(let b=i0;b<=i1;b+=step){const e=Math.min(i1,Math.floor(b+step));let mn=Infinity,mx=-Infinity;for(let i=Math.floor(b);i<=e;i++){const v=s.ys[i];if(!isFinite(v)||(logY&&v<=0))continue;const t=T(v);if(t<mn)mn=t;if(t>mx)mx=t}if(!isFinite(mn))continue;const X1=X(D.xs[Math.floor(b)]);if(pen)g.lineTo(X1,Y(mn));else g.moveTo(X1,Y(mn));g.lineTo(X1,Y(mx));pen=true}}
+    g.stroke();
+    if(step===1&&n<W/8&&g===ctx){g.fillStyle=css('--bg');for(let i=i0;i<=i1;i++){const v=s.ys[i];if(!isFinite(v)||(logY&&v<=0))continue;g.beginPath();g.arc(X(D.xs[i]),Y(T(v)),3.2,0,7);g.fill();g.stroke()}}
+  });
+}
+function draw(){
+  if(!D)return;
+  const [w,h]=size(cv,ctx),narrow=w<520;
+  P.l=narrow?46:60;P.b=narrow?24:28;P.w=w-P.l-P.r;P.h=h-P.t-P.b;
+  const ink=css('--ink'),mute=css('--mute'),grid=css('--grid');
+  ctx.clearRect(0,0,w,h);ctx.font=(narrow?11:12)+'px Figtree,sans-serif';
+  // y grid
+  ctx.textAlign='right';ctx.textBaseline='middle';
+  for(const [t,v] of yTicks(narrow?5:7)){const y=py(t);ctx.strokeStyle=grid;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(P.l,y);ctx.lineTo(P.l+P.w,y);ctx.stroke();ctx.fillStyle=mute;ctx.fillText(fmt(v),P.l-6,y)}
+  // x grid
+  ctx.textAlign='center';ctx.textBaseline='top';
+  const st=Math.max(niceStep(V.x1-V.x0,narrow?3:7),D.labels?1:0);
+  for(let x=Math.ceil(V.x0/st)*st;x<=V.x1+1e-9;x+=st){const X=px(x);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(X,P.t);ctx.lineTo(X,P.t+P.h);ctx.stroke();ctx.fillStyle=mute;ctx.fillText(xLabel(x),Math.min(Math.max(X,P.l+18),P.l+P.w-18),P.t+P.h+6)}
+  ctx.save();ctx.beginPath();ctx.rect(P.l,P.t,P.w,P.h);ctx.clip();
+  lines(ctx,V.x0,V.x1,px,py,P.w,narrow?2:2.4);
+  if(tapI!=null){const X=px(D.xs[tapI]);ctx.strokeStyle=ink;ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(X,P.t);ctx.lineTo(X,P.t+P.h);ctx.stroke();ctx.setLineDash([]);
+    D.series.forEach((s,k)=>{const v=s.ys[tapI];if(!s.on||!isFinite(v))return;ctx.fillStyle=css('--bg');ctx.strokeStyle=COLORS[k%COLORS.length];ctx.lineWidth=3;ctx.beginPath();ctx.arc(X,py(T(v)),5.5,0,7);ctx.fill();ctx.stroke()})}
+  if(box){ctx.fillStyle='rgba(10,92,255,.12)';ctx.strokeStyle='#0a5cff';ctx.lineWidth=1.5;const x=Math.min(box.a.x,box.b.x),y=Math.min(box.a.y,box.b.y);ctx.fillRect(x,y,Math.abs(box.b.x-box.a.x),Math.abs(box.b.y-box.a.y));ctx.strokeRect(x,y,Math.abs(box.b.x-box.a.x),Math.abs(box.b.y-box.a.y))}
+  ctx.restore();
+  ctx.strokeStyle=ink;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(P.l,P.t);ctx.lineTo(P.l,P.t+P.h);ctx.lineTo(P.l+P.w,P.t+P.h);ctx.stroke();
+  drawOv();readout();inputs();
+}
+function drawOv(){
+  const [w,h]=size(ov,octx);octx.clearRect(0,0,w,h);
+  const a=D.xs[0],b=D.xs[D.xs.length-1],[g0,g1]=fitY(a,b);
+  const X=x=>(x-a)/(b-a)*w,Y=t=>2+(1-(t-g0)/(g1-g0))*(h-4);
+  lines(octx,a,b,X,Y,w,1.2);
+  octx.fillStyle=css('--bg');octx.globalAlpha=.68;
+  const l=X(V.x0),r=X(V.x1);octx.fillRect(0,0,l,h);octx.fillRect(r,0,w-r,h);octx.globalAlpha=1;
+  octx.strokeStyle=css('--acc');octx.lineWidth=2;octx.strokeRect(l+1,1,Math.max(2,r-l-2),h-2);
+}
+function readout(){
+  const el=$('read');
+  if(tapI==null){el.innerHTML='<span class="hint">グラフをタップすると値が出ます。2本指で拡大、1本指で移動、ダブルタップで全体に戻ります。</span>';return}
+  el.textContent='';const x=document.createElement('span');x.className='x';x.textContent=D.labels?D.labels[tapI]:fmt(D.xs[tapI]);el.append(x);
+  D.series.forEach((s,k)=>{if(!s.on)return;const sp=document.createElement('span'),i=document.createElement('i'),b=document.createElement('b');i.style.background=COLORS[k%COLORS.length];b.textContent=isFinite(s.ys[tapI])?s.ys[tapI].toLocaleString('ja-JP'):'—';sp.append(i,document.createTextNode(s.name+' '),b);el.append(sp)});
+}
+function inputs(){if(document.activeElement===$('yMin')||document.activeElement===$('yMax'))return;const r=v=>{const u=U(v);return Math.abs(u)>=100?Math.round(u):+u.toPrecision(3)};$('yMin').value=r(V.y0);$('yMax').value=r(V.y1)}
+function chips(){
+  const c=$('chips');c.textContent='';
+  D.series.forEach((s,k)=>{const b=document.createElement('button');b.className='chip';b.style.setProperty('--c',COLORS[k%COLORS.length]);b.setAttribute('aria-pressed',s.on);const i=document.createElement('i');b.append(i,document.createTextNode(s.name));
+    b.onclick=()=>{s.on=!s.on;b.setAttribute('aria-pressed',s.on);applyY();draw()};c.append(b)});
+}
+function setY(m){yMode=m;$('yAuto').setAttribute('aria-pressed',m==='auto');$('yFix').setAttribute('aria-pressed',m==='fix')}
+
+// ---------- gestures ----------
+const ptr=new Map();let g=null,lastTap=0;
+const loc=e=>{const r=cv.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top}};
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,loc(e));
+  const p=[...ptr.values()];
+  if(p.length===1)g={k:'one',s:p[0],v:{...V},t:Date.now(),moved:false};
+  else if(p.length===2){const dx=Math.abs(p[0].x-p[1].x),dy=Math.abs(p[0].y-p[1].y);g={k:'pinch',dx:Math.max(dx,24),dy:Math.max(dy,24),useY:dy>50,c:{x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2},v:{...V},moved:true};box=null;if(!hist.length||hist.at(-1).x0!==V.x0)push()}
+});
+cv.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId)||!g)return;ptr.set(e.pointerId,loc(e));const p=[...ptr.values()];
+  if(g.k==='one'&&p.length===1){const d={x:p[0].x-g.s.x,y:p[0].y-g.s.y};if(Math.hypot(d.x,d.y)>6&&!g.moved){g.moved=true;if(mode==='pan')push()}if(!g.moved)return;
+    if(mode==='box'){box={a:g.s,b:p[0]};draw();return}
+    const sx=(g.v.x1-g.v.x0)/P.w;V.x0=g.v.x0-d.x*sx;V.x1=g.v.x1-d.x*sx;clampX();
+    if(yMode==='man'){const sy=(g.v.y1-g.v.y0)/P.h;V.y0=g.v.y0+d.y*sy;V.y1=g.v.y1+d.y*sy}else applyY();
+    tapI=null;draw()}
+  else if(g.k==='pinch'&&p.length===2){
+    const dx=Math.max(Math.abs(p[0].x-p[1].x),24),dy=Math.max(Math.abs(p[0].y-p[1].y),24),c={x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2};
+    const kx=g.dx/dx,cx=g.v.x0+(g.c.x-P.l)/P.w*(g.v.x1-g.v.x0),w=(g.v.x1-g.v.x0)*kx;
+    V.x0=cx-(c.x-P.l)/P.w*w;V.x1=V.x0+w;clampX();
+    if(g.useY){setY('man');const ky=g.dy/dy,cy=g.v.y1-(g.c.y-P.t)/P.h*(g.v.y1-g.v.y0),hh=(g.v.y1-g.v.y0)*ky;V.y1=cy+(c.y-P.t)/P.h*hh;V.y0=V.y1-hh}
+    else applyY();
+    tapI=null;draw()}
+});
+function up(e){if(!ptr.has(e.pointerId))return;const p=ptr.get(e.pointerId);ptr.delete(e.pointerId);
+  if(g&&g.k==='one'&&!g.moved){const now=Date.now();
+    if(now-lastTap<320){lastTap=0;push();setY('auto');tapI=null;full();return}
+    lastTap=now;
+    if(p.x>=P.l&&p.x<=P.l+P.w){const x=V.x0+(p.x-P.l)/P.w*(V.x1-V.x0);let i=lo(x);if(i>0&&Math.abs(D.xs[i-1]-x)<Math.abs(D.xs[i]-x))i--;tapI=i;draw()}}
+  else if(g&&g.k==='one'&&mode==='box'&&box){const a=box.a,b=box.b;box=null;
+    if(Math.abs(a.x-b.x)>12){push();const X=q=>V.x0+(q-P.l)/P.w*(V.x1-V.x0),Y=q=>V.y1-(q-P.t)/P.h*(V.y1-V.y0);
+      const nx0=X(Math.min(a.x,b.x)),nx1=X(Math.max(a.x,b.x));V.x0=nx0;V.x1=nx1;clampX();
+      if(Math.abs(a.y-b.y)>12){setY('man');V.y1=Y(Math.min(a.y,b.y));V.y0=Y(Math.max(a.y,b.y))}else{setY('auto');applyY()}}
+    draw()}
+  if(ptr.size===0)g=null;else if(ptr.size===1){const q=[...ptr.values()][0];g={k:'one',s:q,v:{...V},t:Date.now(),moved:true}}
+}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
+cv.addEventListener('wheel',e=>{e.preventDefault();const r=loc(e),k=Math.exp(e.deltaY*.0015);
+  if(e.shiftKey){setY('man');const cy=V.y1-(r.y-P.t)/P.h*(V.y1-V.y0);V.y0=cy-(cy-V.y0)*k;V.y1=cy+(V.y1-cy)*k}
+  else{const cx=V.x0+(r.x-P.l)/P.w*(V.x1-V.x0);V.x0=cx-(cx-V.x0)*k;V.x1=cx+(V.x1-cx)*k;clampX();applyY()}
+  draw()},{passive:false});
+
+// overview
+let ovDrag=false;
+function ovMove(e){const r=ov.getBoundingClientRect(),a=D.xs[0],b=D.xs[D.xs.length-1],c=a+(e.clientX-r.left)/r.width*(b-a),w=V.x1-V.x0;V.x0=c-w/2;V.x1=c+w/2;clampX();if(yMode!=='man')applyY();draw()}
+ov.addEventListener('pointerdown',e=>{ov.setPointerCapture(e.pointerId);ovDrag=true;push();ovMove(e)});
+ov.addEventListener('pointermove',e=>{if(ovDrag)ovMove(e)});
+ov.addEventListener('pointerup',()=>ovDrag=false);ov.addEventListener('pointercancel',()=>ovDrag=false);
+
+// ---------- controls ----------
+function setMode(m){mode=m;$('mPan').setAttribute('aria-pressed',m==='pan');$('mBox').setAttribute('aria-pressed',m==='box')}
+$('mPan').onclick=()=>setMode('pan');$('mBox').onclick=()=>setMode('box');
+$('bUndo').onclick=()=>{const h=hist.pop();if(!h)return;setY(h.yMode);V={x0:h.x0,x1:h.x1,y0:h.y0,y1:h.y1};draw()};
+$('bAll').onclick=()=>{push();setY('auto');tapI=null;full()};
+$('yAuto').onclick=()=>{push();setY('auto');applyY();draw()};
+$('yFix').onclick=()=>{push();setY('fix');applyY();draw()};
+$('yLog').onclick=()=>{logY=!logY;$('yLog').setAttribute('aria-pressed',logY);if(yMode==='man')setY('auto');hist=[];applyY();draw()};
+$('yApply').onclick=()=>{const a=parseFloat($('yMin').value),b=parseFloat($('yMax').value);if(!isFinite(a)||!isFinite(b)||a===b||(logY&&(a<=0||b<=0)))return;push();setY('man');V.y0=T(Math.min(a,b));V.y1=T(Math.max(a,b));draw()};
+for(const id of ['yMin','yMax'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')$('yApply').click()});
+const say=t=>{$('msg').textContent=t};
+$('bParse').onclick=()=>{try{const d=parse($('ta').value);load(d,true);say(d.xs.length+'行・'+d.series.length+'系列を表示しました')}catch(err){say('読み込めませんでした：'+err.message)}};
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{$('ta').value=t.length<200000?t:'';const d=parse(t);load(d,true);say(f.name+'：'+d.xs.length+'行・'+d.series.length+'系列')}).catch(err=>say('読み込めませんでした：'+err.message))};
+$('bSample').onclick=()=>{try{localStorage.removeItem('gzv-data')}catch(e){}load(sample(),false);say('見本データを表示中')};
+addEventListener('keydown',e=>{if(e.target.matches('input,textarea'))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const w=V.x1-V.x0,s=(e.key==='ArrowLeft'?-1:1)*w*.15;V.x0+=s;V.x1+=s;clampX();if(yMode!=='man')applyY();draw()}});
+
+const ro=new ResizeObserver(()=>draw());ro.observe($('chart'));ro.observe($('ovw'));
+new MutationObserver(()=>draw()).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',draw);
+
+let init=null;try{const s=JSON.parse(localStorage.getItem('gzv-data')||'null');if(s&&s.xs&&s.series)init={xs:s.xs,labels:s.labels,series:s.series.map(x=>({...x,on:true}))}}catch(e){}
+load(init||sample(),false);
+}
+</script>
+</body>
+</html>
