@@ -167,6 +167,12 @@ function draw() {
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1;
   }
   if (playT != null) { const x = px(playT); ctx.strokeStyle = '#ff4136'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.stroke(); }
+  if (g && g.k === 'pinch') {
+    const s = g.ux ? '↔ 時間方向' : '↕ 周波数方向';
+    ctx.font = '600 15px Figtree,"Noto Sans JP",sans-serif'; const tw = ctx.measureText(s).width + 24, cx = P.l + P.w / 2;
+    ctx.fillStyle = 'rgba(20,24,32,.8)'; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(cx - tw / 2, P.t + 56, tw, 34, 17) : ctx.rect(cx - tw / 2, P.t + 56, tw, 34); ctx.fill();
+    ctx.fillStyle = '#eef1f5'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(s, cx, P.t + 73);
+  }
   if (box) { const x = Math.min(box.a.x, box.b.x), y = Math.min(box.a.y, box.b.y), bw = Math.abs(box.b.x - box.a.x), bh = Math.abs(box.b.y - box.a.y); ctx.fillStyle = 'rgba(91,147,255,.18)'; ctx.strokeStyle = '#5b93ff'; ctx.lineWidth = 1.5; ctx.fillRect(x, y, bw, bh); ctx.strokeRect(x, y, bw, bh); }
   ctx.restore();
   $('empty').hidden = !!(S && S.frames);
@@ -192,7 +198,7 @@ let raf = 0; const req = () => { if (!raf) raf = requestAnimationFrame(() => { r
 // ---------------- readout ----------------
 function readout() {
   const el = $('read'); el.textContent = '';
-  if (tapT == null || !S || !S.frames) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指で拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
+  if (tapT == null || !S || !S.frames) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
   const k = Math.max(0, Math.min(S.frames - 1, Math.round((tapT * S.sr - S.N / 2) / S.hop)));
   const b = Math.max(0, Math.min(S.bins - 1, Math.round(tapF / binHz())));
   const o = k * S.bins; let pb = Math.max(0, Math.round(V.f0 / binHz())), pm = -1;
@@ -310,7 +316,7 @@ cv.addEventListener('pointerdown', e => {
   if (p.length === 1) g = { k: 'one', s: p[0], v: { ...V }, moved: false };
   else if (p.length === 2) {
     const dx = Math.abs(p[0].x - p[1].x), dy = Math.abs(p[0].y - p[1].y);
-    g = { k: 'pinch', dx: Math.max(dx, 30), dy: Math.max(dy, 30), ux: dx >= dy * 0.5, uy: dy >= dx * 0.5, lw: liveWin, c: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, v: { ...V } };
+    g = { k: 'pinch', dx: Math.max(dx, 30), dy: Math.max(dy, 30), ux: dx >= dy, uy: dx < dy, lw: liveWin, c: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, v: { ...V } };
     box = null; gesturing = true; push();
   }
 });
