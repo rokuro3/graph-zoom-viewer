@@ -6,6 +6,7 @@
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6470,#9aa4b2);--line:light-dark(#e4e7ec,#262d37);--panel:light-dark(#f4f6f9,#161b22);--acc:light-dark(#0a5cff,#5b93ff);--rec:#e6261f;--plot:#05060a}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+html{touch-action:pan-x pan-y}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:1240px;margin:0 auto;padding:clamp(14px,3vw,36px) max(4vw,12px)}
 h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
@@ -54,3 +55,10 @@ details.more{margin-top:18px;border-top:1px solid var(--line);padding-top:8px}
 summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
 ul.help{margin:10px 0 0;padding-left:1.2em;color:var(--mute);font-size:14px}
 @media(max-width:600px){button,.file{padding:0 13px;font-size:14px}.bar{gap:6px}.rng{width:100%}input[type=range]{flex:1}}
+.zoom{position:absolute;top:8px;right:8px;display:flex;gap:6px;z-index:2}
+.zoom button{min-height:40px;min-width:44px;padding:0 10px;border:0;border-radius:10px;background:rgba(20,24,32,.72);color:#eef1f5;font-size:16px;backdrop-filter:blur(4px)}
+.zoom button[aria-pressed=true]{background:#5b93ff;color:#fff}
+body.full{overflow:hidden}
+body.full .chart{position:fixed;inset:0;height:auto;border-radius:0;z-index:10}
+body.full .read{position:fixed;left:0;right:0;bottom:0;z-index:11;background:rgba(5,6,10,.8);color:#eef1f5;padding:4px 12px;min-height:0}
+body.full .read .hint{display:none}

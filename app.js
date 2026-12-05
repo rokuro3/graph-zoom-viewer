@@ -53,7 +53,7 @@ const frameT = k => (k * S.hop + S.N / 2) / S.sr;
 
 // ---------------- view ----------------
 let V = { t0: 0, t1: 10, f0: 0, f1: 10000 }, logF = false, hist = [], mode = 'pan';
-let state = 'idle', tapT = null, tapF = null, playT = null;
+let state = 'idle', tapT = null, tapF = null, playT = null, liveWin = 10;
 const LOGMIN = 20;
 const fd = f => logF ? Math.log10(Math.max(f, LOGMIN)) : f;   // Hz → display space
 const df = d => logF ? 10 ** d : d;                            // display space → Hz
@@ -128,7 +128,7 @@ function fTicks(n) {
 }
 
 // ---------------- drawing ----------------
-let P = { l: 50, r: 8, t: 8, b: 26, w: 0, h: 0 }, box = null, gesturing = false, dirtyOv = true, lastOv = 0;
+let P = { l: 50, r: 8, t: 8, b: 26, w: 0, h: 0 }, box = null, gesturing = false, cache = null, dirtyOv = true, lastOv = 0;
 const px = t => P.l + (t - V.t0) / (V.t1 - V.t0) * P.w;
 const py = f => P.t + (1 - (fd(f) - fd(V.f0)) / (fd(V.f1) - fd(V.f0))) * P.h;
 const tAt = x => V.t0 + (x - P.l) / P.w * (V.t1 - V.t0);
@@ -139,9 +139,20 @@ function draw() {
   const [w, h, dpr] = fit(cv, ctx), narrow = w < 520;
   P.l = narrow ? 42 : 52; P.b = narrow ? 22 : 26; P.w = Math.max(10, w - P.l - P.r); P.h = Math.max(10, h - P.t - P.b);
   ctx.fillStyle = '#05060a'; ctx.fillRect(0, 0, w, h);
-  const sc = (state === 'rec' || gesturing) ? 1 : Math.min(dpr, 2);
-  renderTo(off, offx, Math.max(1, Math.round(P.w * sc)), Math.max(1, Math.round(P.h * sc)), V.t0, V.t1, V.f0, V.f1);
-  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, P.l, P.t, P.w, P.h);
+  // while a finger moves, stretch the last rendered picture (fast) and re-render coarsely at most every 90 ms
+  const now = performance.now(), sc = state === 'rec' ? 1 : gesturing ? 0.6 : Math.min(dpr, 2);
+  ctx.imageSmoothingEnabled = true;
+  if (gesturing && cache && cache.log === logF && now - cache.at < 90) {
+    const W = off.width, H = off.height, ct = cache.t1 - cache.t0, cf = fd(cache.f1) - fd(cache.f0);
+    const sx = (V.t0 - cache.t0) / ct * W, sw = (V.t1 - V.t0) / ct * W, sy = (fd(cache.f1) - fd(V.f1)) / cf * H, sh = (fd(V.f1) - fd(V.f0)) / cf * H;
+    ctx.save(); ctx.beginPath(); ctx.rect(P.l, P.t, P.w, P.h); ctx.clip();
+    ctx.drawImage(off, P.l - sx * P.w / sw, P.t - sy * P.h / sh, W * P.w / sw, H * P.h / sh); ctx.restore();
+  } else {
+    renderTo(off, offx, Math.max(1, Math.round(P.w * sc)), Math.max(1, Math.round(P.h * sc)), V.t0, V.t1, V.f0, V.f1);
+    cache = { ...V, log: logF, at: now };
+    ctx.drawImage(off, P.l, P.t, P.w, P.h);
+    if (gesturing) req();
+  }
   // grid + labels
   ctx.font = (narrow ? 11 : 12) + 'px Figtree,sans-serif'; ctx.lineWidth = 1;
   ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -233,7 +244,7 @@ async function startRec() {
 }
 function loopRec() {
   if (state !== 'rec') return;
-  const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, 10);
+  const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, liveWin);
   V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
   setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒');
   draw(); requestAnimationFrame(loopRec);
@@ -299,7 +310,7 @@ cv.addEventListener('pointerdown', e => {
   if (p.length === 1) g = { k: 'one', s: p[0], v: { ...V }, moved: false };
   else if (p.length === 2) {
     const dx = Math.abs(p[0].x - p[1].x), dy = Math.abs(p[0].y - p[1].y);
-    g = { k: 'pinch', dx: Math.max(dx, 30), dy: Math.max(dy, 30), ux: dx > 40 || dy <= 40, uy: dy > 40, c: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, v: { ...V } };
+    g = { k: 'pinch', dx: Math.max(dx, 30), dy: Math.max(dy, 30), ux: dx >= dy * 0.5, uy: dy >= dx * 0.5, lw: liveWin, c: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, v: { ...V } };
     box = null; gesturing = true; push();
   }
 });
@@ -308,15 +319,16 @@ cv.addEventListener('pointermove', e => {
   const rec = state === 'rec';
   if (g.k === 'one' && p.length === 1) {
     const d = { x: p[0].x - g.s.x, y: p[0].y - g.s.y };
-    if (!g.moved && Math.hypot(d.x, d.y) > 6) { g.moved = true; gesturing = true; if (mode === 'pan') push(); }
+    if (!g.moved && Math.hypot(d.x, d.y) > 6) { g.moved = true; gesturing = true; g.ax = Math.abs(d.x) > Math.abs(d.y) * 2 ? 'x' : Math.abs(d.y) > Math.abs(d.x) * 2 ? 'y' : 'xy'; if (mode === 'pan') push(); }
     if (!g.moved) return;
     if (mode === 'box' && !rec) { box = { a: g.s, b: p[0] }; req(); return; }
-    if (!rec) { const sx = (g.v.t1 - g.v.t0) / P.w; V.t0 = g.v.t0 - d.x * sx; V.t1 = g.v.t1 - d.x * sx; }
-    const a = fd(g.v.f0), b = fd(g.v.f1), sy = (b - a) / P.h; V.f0 = df(a + d.y * sy); V.f1 = df(b + d.y * sy);
+    if (!rec && g.ax !== 'y') { const sx = (g.v.t1 - g.v.t0) / P.w; V.t0 = g.v.t0 - d.x * sx; V.t1 = g.v.t1 - d.x * sx; }
+    if (g.ax !== 'x') { const a = fd(g.v.f0), b = fd(g.v.f1), sy = (b - a) / P.h; V.f0 = df(a + d.y * sy); V.f1 = df(b + d.y * sy); }
     clampV(); dirtyOv = true; req();
   } else if (g.k === 'pinch' && p.length === 2) {
     const dx = Math.max(Math.abs(p[0].x - p[1].x), 30), dy = Math.max(Math.abs(p[0].y - p[1].y), 30), c = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
-    if (g.ux && !rec) {
+    if (g.ux && rec) { const D = S.samples.length / S.sr; liveWin = Math.max(0.5, Math.min(D, g.lw * g.dx / dx)); }
+    else if (g.ux) {
       const k = g.dx / dx, ct = g.v.t0 + (g.c.x - P.l) / P.w * (g.v.t1 - g.v.t0), w = (g.v.t1 - g.v.t0) * k;
       V.t0 = ct - (c.x - P.l) / P.w * w; V.t1 = V.t0 + w;
     }
@@ -344,7 +356,7 @@ function up(e) {
     req();
   }
   if (ptr.size === 0) { g = null; if (gesturing) { gesturing = false; req(); } }
-  else if (ptr.size === 1) { g = { k: 'one', s: [...ptr.values()][0], v: { ...V }, moved: true }; }
+  else if (ptr.size === 1) { g = { k: 'one', s: [...ptr.values()][0], v: { ...V }, moved: true, ax: 'xy' }; }
 }
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => {
@@ -360,6 +372,28 @@ function ovMove(e) { if (!S || state === 'rec') return; const r = ov.getBounding
 ov.addEventListener('pointerdown', e => { ov.setPointerCapture(e.pointerId); ovDrag = true; push(); ovMove(e); });
 ov.addEventListener('pointermove', e => { if (ovDrag) ovMove(e); });
 ov.addEventListener('pointerup', () => ovDrag = false); ov.addEventListener('pointercancel', () => ovDrag = false);
+
+// ---------------- zoom buttons / fullscreen ----------------
+function zoomT(k) {
+  if (state === 'rec') { liveWin = Math.max(0.5, Math.min(S.samples.length / S.sr, liveWin * k)); return; }
+  push(); const c = tapT != null && tapT >= V.t0 && tapT <= V.t1 ? tapT : (V.t0 + V.t1) / 2, w = (V.t1 - V.t0) * k;
+  V.t0 = c - (c - V.t0) * k; V.t1 = V.t0 + w; clampV(); dirtyOv = true; req();
+}
+function zoomF(k) {
+  push(); const a = fd(V.f0), b = fd(V.f1);
+  // anchor: tapped frequency, otherwise the bottom edge (so the low band stays in view)
+  const c = tapF != null && tapF >= V.f0 && tapF <= V.f1 ? fd(tapF) : a;
+  V.f0 = df(c - (c - a) * k); V.f1 = df(c + (b - c) * k); clampV(); dirtyOv = true; req();
+}
+$('zT+').onclick = () => zoomT(0.5); $('zT-').onclick = () => zoomT(2);
+$('zF+').onclick = () => zoomF(0.5); $('zF-').onclick = () => zoomF(2);
+$('bFull').onclick = async () => {
+  const on = !document.body.classList.contains('full');
+  document.body.classList.toggle('full', on); $('bFull').setAttribute('aria-pressed', on);
+  try { if (on && document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); else if (!on && document.fullscreenElement) await document.exitFullscreen(); } catch (e) {}
+  dirtyOv = true; req();
+};
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('full')) { document.body.classList.remove('full'); $('bFull').setAttribute('aria-pressed', false); req(); } });
 
 // ---------------- controls ----------------
 $('bRec').onclick = () => state === 'rec' ? stopRec() : state === 'idle' && startRec();

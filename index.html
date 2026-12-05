@@ -32,6 +32,11 @@
   <div class="chart" id="chart">
     <canvas id="cv" aria-label="スペクトログラム" role="img"></canvas>
     <div class="empty" id="empty">ここに声紋が表示されます</div>
+    <div class="zoom" role="group" aria-label="拡大・縮小">
+      <button id="zT-" aria-label="時間を縮小">↔−</button><button id="zT+" aria-label="時間を拡大">↔＋</button>
+      <button id="zF-" aria-label="周波数を縮小">↕−</button><button id="zF+" aria-label="周波数を拡大">↕＋</button>
+      <button id="bFull" aria-pressed="false" aria-label="全画面">⛶</button>
+    </div>
   </div>
   <div class="ov" id="ovw"><canvas id="ov" aria-label="全体マップ"></canvas></div>
 
