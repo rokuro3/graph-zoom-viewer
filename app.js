@@ -1,0 +1,433 @@
+'use strict';
+{
+const $ = id => document.getElementById(id);
+const cv = $('cv'), ctx = cv.getContext('2d'), ov = $('ov'), octx = ov.getContext('2d');
+const off = document.createElement('canvas'), offx = off.getContext('2d');
+const ovOff = document.createElement('canvas'), ovOffx = ovOff.getContext('2d');
+
+// ---------------- FFT ----------------
+function makeFFT(n) {
+  const lev = Math.log2(n), rev = new Uint32Array(n), cos = new Float32Array(n / 2), sin = new Float32Array(n / 2), win = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let r = 0; for (let b = 0; b < lev; b++) r |= ((i >> b) & 1) << (lev - 1 - b); rev[i] = r; }
+  for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / n); sin[i] = Math.sin(2 * Math.PI * i / n); }
+  let wsum = 0; for (let i = 0; i < n; i++) { win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)); wsum += win[i]; }
+  const re = new Float32Array(n), im = new Float32Array(n), norm = 2 / wsum;
+  // src: Float32Array, at: start index, out: Uint8Array slice target (bins = n/2)
+  return function (src, at, out, o) {
+    for (let i = 0; i < n; i++) { const j = rev[i]; re[j] = src[at + i] * win[i]; im[j] = 0; }
+    for (let size = 2; size <= n; size <<= 1) {
+      const half = size >> 1, step = n / size;
+      for (let s = 0; s < n; s += size) for (let k = 0; k < half; k++) {
+        const a = s + k, b = a + half, c = cos[k * step], d = -sin[k * step];
+        const tr = re[b] * c - im[b] * d, ti = re[b] * d + im[b] * c;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+    for (let k = 0; k < n / 2; k++) {
+      const m = Math.sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+      const db = 20 * Math.log10(m + 1e-12);
+      out[o + k] = db <= -140 ? 0 : db >= 0 ? 255 : Math.round((db + 140) * 255 / 140);
+    }
+  };
+}
+const q2db = q => q * 140 / 255 - 140;
+
+// ---------------- data ----------------
+// S: samples + quantised spectrogram (frames x bins, 0..255 ⇔ -140..0 dB)
+let S = null;
+function newStore(sr, capSamples, N) {
+  const hop = N / 4, bins = N / 2, capFrames = Math.max(1, Math.floor(Math.max(0, capSamples - N) / hop) + 1);
+  return { sr, N, hop, bins, samples: new Float32Array(capSamples), len: 0, spec: new Uint8Array(capFrames * bins), frames: 0, capFrames, fft: makeFFT(N) };
+}
+function computeFrames(limit = Infinity) {
+  let n = 0;
+  while (n < limit && S.frames < S.capFrames && S.frames * S.hop + S.N <= S.len) {
+    S.fft(S.samples, S.frames * S.hop, S.spec, S.frames * S.bins); S.frames++; n++;
+  }
+  return S.frames * S.hop + S.N <= S.len && S.frames < S.capFrames;
+}
+const dur = () => S ? S.len / S.sr : +$('dur').value;
+const nyq = () => S ? S.sr / 2 : 24000;
+const binHz = () => S.sr / S.N;
+const frameT = k => (k * S.hop + S.N / 2) / S.sr;
+
+// ---------------- view ----------------
+let V = { t0: 0, t1: 10, f0: 0, f1: 10000 }, logF = false, hist = [], mode = 'pan';
+let state = 'idle', tapT = null, tapF = null, playT = null;
+const LOGMIN = 20;
+const fd = f => logF ? Math.log10(Math.max(f, LOGMIN)) : f;   // Hz → display space
+const df = d => logF ? 10 ** d : d;                            // display space → Hz
+function clampV() {
+  const D = dur(), minT = S ? Math.max(4 * S.hop / S.sr, 0.02) : 0.05;
+  let w = Math.min(D, Math.max(minT, V.t1 - V.t0));
+  if (state !== 'rec') { if (V.t0 < 0) V.t0 = 0; if (V.t0 + w > D) V.t0 = Math.max(0, D - w); V.t1 = V.t0 + w; }
+  const lo = fd(logF ? LOGMIN : 0), hi = fd(nyq());
+  let a = fd(Math.max(V.f0, logF ? LOGMIN : 0)), b = fd(V.f1);
+  const minF = logF ? 0.05 : 20, span = Math.min(hi - lo, Math.max(minF, b - a));
+  if (a < lo) a = lo; if (a + span > hi) a = hi - span; b = a + span;
+  V.f0 = df(a); V.f1 = df(b); if (!logF && V.f0 < 0.5) V.f0 = 0;
+}
+function push() { hist.push({ ...V }); if (hist.length > 60) hist.shift(); }
+function fullTime() { V.t0 = 0; V.t1 = Math.max(dur(), 0.05); }
+
+// ---------------- colour ----------------
+const STOPS = [[0, 0, 4], [40, 11, 84], [101, 21, 110], [159, 42, 99], [212, 72, 66], [245, 125, 21], [250, 193, 39], [252, 255, 164]];
+const BG = 0xff0a0605; // #05060a as ABGR
+let lut = new Uint32Array(256);
+function buildLut() {
+  const top = +$('top').value, range = +$('range').value;
+  for (let q = 0; q < 256; q++) {
+    let t = (q2db(q) - (top - range)) / range; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const p = t * (STOPS.length - 1), i = Math.min(STOPS.length - 2, Math.floor(p)), f = p - i, A = STOPS[i], B = STOPS[i + 1];
+    const r = A[0] + (B[0] - A[0]) * f, g = A[1] + (B[1] - A[1]) * f, b = A[2] + (B[2] - A[2]) * f;
+    lut[q] = (255 << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r);
+  }
+  $('topO').textContent = top + ' dB'; $('rangeO').textContent = range + ' dB';
+  dirtyOv = true;
+}
+
+// render spectrogram region into an offscreen canvas of W x H pixels
+function renderTo(cnv, cx, W, H, t0, t1, f0, f1) {
+  if (cnv.width !== W || cnv.height !== H) { cnv.width = W; cnv.height = H; }
+  const img = cx.createImageData(W, H), px = new Uint32Array(img.data.buffer);
+  if (!S || !S.frames) { px.fill(BG); cx.putImageData(img, 0, 0); return; }
+  const bins = S.bins, bh = binHz(), d0 = fd(f0), d1 = fd(f1);
+  const rb0 = new Int32Array(H), rb1 = new Int32Array(H);
+  for (let y = 0; y < H; y++) {
+    const fa = df(d0 + (d1 - d0) * (1 - (y + 1) / H)) / bh, fb = df(d0 + (d1 - d0) * (1 - y / H)) / bh;
+    let a = Math.round(fa), b = Math.max(a, Math.round(fb) - 1);
+    rb0[y] = Math.max(0, Math.min(bins - 1, a)); rb1[y] = Math.max(0, Math.min(bins - 1, b));
+  }
+  const sr = S.sr, hop = S.hop, half = S.N / 2, spec = S.spec, last = S.frames - 1;
+  for (let x = 0; x < W; x++) {
+    const ta = t0 + (t1 - t0) * x / W, tb = t0 + (t1 - t0) * (x + 1) / W;
+    let ka = Math.round((ta * sr - half) / hop), kb = Math.round((tb * sr - half) / hop) - 1;
+    if (kb < ka) kb = ka;
+    if (kb < 0 || ka > last || ta > S.len / sr) { for (let y = 0; y < H; y++) px[y * W + x] = BG; continue; }
+    ka = Math.max(0, ka); kb = Math.min(last, kb);
+    const ks = Math.max(1, Math.ceil((kb - ka + 1) / 4));
+    for (let y = 0; y < H; y++) {
+      const b0 = rb0[y], b1 = rb1[y], bs = Math.max(1, Math.ceil((b1 - b0 + 1) / 6));
+      let m = 0;
+      for (let k = ka; k <= kb; k += ks) { const o = k * bins; for (let b = b0; b <= b1; b += bs) { const v = spec[o + b]; if (v > m) m = v; } }
+      px[y * W + x] = lut[m];
+    }
+  }
+  cx.putImageData(img, 0, 0);
+}
+
+// ---------------- axes ----------------
+function niceStep(span, n) { const raw = span / n, p = 10 ** Math.floor(Math.log10(raw)), e = raw / p; return (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * p; }
+const fHz = f => f >= 1000 ? (+(f / 1000).toFixed(f >= 10000 ? 1 : 2)) + 'k' : String(Math.round(f));
+const fT = (t, st) => { const dec = st >= 1 ? 0 : st >= 0.1 ? 1 : st >= 0.01 ? 2 : 3; if (t >= 60 && st >= 1) return Math.floor(t / 60) + ':' + String(Math.round(t % 60)).padStart(2, '0'); return t.toFixed(dec) + 's'; };
+function fTicks(n) {
+  if (!logF) { const st = niceStep(V.f1 - V.f0, n), out = []; for (let f = Math.ceil(V.f0 / st) * st; f <= V.f1 + 1e-6; f += st) out.push(f); return out; }
+  const out = [], a = fd(V.f0), b = fd(V.f1), ms = b - a < 1.3 ? [1, 1.5, 2, 3, 5, 7] : b - a < 2.5 ? [1, 2, 5] : [1];
+  for (let d = Math.floor(a); d <= Math.ceil(b); d++) for (const m of ms) { const f = m * 10 ** d; const x = Math.log10(f); if (x >= a && x <= b) out.push(f); }
+  return out;
+}
+
+// ---------------- drawing ----------------
+let P = { l: 50, r: 8, t: 8, b: 26, w: 0, h: 0 }, box = null, gesturing = false, dirtyOv = true, lastOv = 0;
+const px = t => P.l + (t - V.t0) / (V.t1 - V.t0) * P.w;
+const py = f => P.t + (1 - (fd(f) - fd(V.f0)) / (fd(V.f1) - fd(V.f0))) * P.h;
+const tAt = x => V.t0 + (x - P.l) / P.w * (V.t1 - V.t0);
+const fAt = y => df(fd(V.f0) + (1 - (y - P.t) / P.h) * (fd(V.f1) - fd(V.f0)));
+function fit(c, g) { const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight; if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } g.setTransform(dpr, 0, 0, dpr, 0, 0); return [w, h, dpr]; }
+
+function draw() {
+  const [w, h, dpr] = fit(cv, ctx), narrow = w < 520;
+  P.l = narrow ? 42 : 52; P.b = narrow ? 22 : 26; P.w = Math.max(10, w - P.l - P.r); P.h = Math.max(10, h - P.t - P.b);
+  ctx.fillStyle = '#05060a'; ctx.fillRect(0, 0, w, h);
+  const sc = (state === 'rec' || gesturing) ? 1 : Math.min(dpr, 2);
+  renderTo(off, offx, Math.max(1, Math.round(P.w * sc)), Math.max(1, Math.round(P.h * sc)), V.t0, V.t1, V.f0, V.f1);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(off, P.l, P.t, P.w, P.h);
+  // grid + labels
+  ctx.font = (narrow ? 11 : 12) + 'px Figtree,sans-serif'; ctx.lineWidth = 1;
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (const f of fTicks(narrow ? 5 : 8)) { const y = py(f); ctx.strokeStyle = 'rgba(255,255,255,.16)'; ctx.beginPath(); ctx.moveTo(P.l, y); ctx.lineTo(P.l + P.w, y); ctx.stroke(); ctx.fillStyle = '#c3cad5'; ctx.fillText(fHz(f), P.l - 5, Math.max(P.t + 6, Math.min(y, P.t + P.h - 6))); }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+  const st = niceStep(V.t1 - V.t0, narrow ? 4 : 8);
+  for (let t = Math.ceil(V.t0 / st) * st; t <= V.t1 + 1e-9; t += st) { const x = px(t); ctx.strokeStyle = 'rgba(255,255,255,.10)'; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.stroke(); ctx.fillStyle = '#c3cad5'; ctx.fillText(fT(t, st), Math.min(Math.max(x, P.l + 16), P.l + P.w - 16), P.t + P.h + 5); }
+  ctx.save(); ctx.beginPath(); ctx.rect(P.l, P.t, P.w, P.h); ctx.clip();
+  if (tapT != null) {
+    ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.setLineDash([4, 4]);
+    const x = px(tapT), y = py(tapF); ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.moveTo(P.l, y); ctx.lineTo(P.l + P.w, y); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1;
+  }
+  if (playT != null) { const x = px(playT); ctx.strokeStyle = '#ff4136'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.stroke(); }
+  if (box) { const x = Math.min(box.a.x, box.b.x), y = Math.min(box.a.y, box.b.y), bw = Math.abs(box.b.x - box.a.x), bh = Math.abs(box.b.y - box.a.y); ctx.fillStyle = 'rgba(91,147,255,.18)'; ctx.strokeStyle = '#5b93ff'; ctx.lineWidth = 1.5; ctx.fillRect(x, y, bw, bh); ctx.strokeRect(x, y, bw, bh); }
+  ctx.restore();
+  $('empty').hidden = !!(S && S.frames);
+  drawOv(); inputs();
+}
+function drawOv() {
+  const [w, h] = fit(ov, octx);
+  const now = performance.now();
+  if (dirtyOv && (state !== 'rec' || now - lastOv > 300)) { renderTo(ovOff, ovOffx, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), 0, Math.max(dur(), 0.05), V.f0, V.f1); dirtyOv = false; lastOv = now; }
+  octx.drawImage(ovOff, 0, 0, w, h);
+  if (!S || !S.frames) return;
+  const D = Math.max(dur(), 0.05), l = V.t0 / D * w, r = V.t1 / D * w;
+  octx.fillStyle = 'rgba(5,6,10,.55)'; octx.fillRect(0, 0, l, h); octx.fillRect(r, 0, w - r, h);
+  octx.strokeStyle = '#5b93ff'; octx.lineWidth = 2; octx.strokeRect(l + 1, 1, Math.max(2, r - l - 2), h - 2);
+  if (playT != null) { octx.fillStyle = '#ff4136'; octx.fillRect(playT / D * w - 1, 0, 2, h); }
+}
+function inputs() {
+  if (document.activeElement !== $('fMin')) $('fMin').value = Math.round(V.f0);
+  if (document.activeElement !== $('fMax')) $('fMax').value = Math.round(V.f1);
+}
+let raf = 0; const req = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
+
+// ---------------- readout ----------------
+function readout() {
+  const el = $('read'); el.textContent = '';
+  if (tapT == null || !S || !S.frames) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指で拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
+  const k = Math.max(0, Math.min(S.frames - 1, Math.round((tapT * S.sr - S.N / 2) / S.hop)));
+  const b = Math.max(0, Math.min(S.bins - 1, Math.round(tapF / binHz())));
+  const o = k * S.bins; let pb = Math.max(0, Math.round(V.f0 / binHz())), pm = -1;
+  for (let i = pb, e = Math.min(S.bins - 1, Math.round(V.f1 / binHz())); i <= e; i++) if (S.spec[o + i] > pm) { pm = S.spec[o + i]; pb = i; }
+  const items = [['時刻', tapT.toFixed(3) + ' 秒'], ['周波数', Math.round(tapF) + ' Hz'], ['強さ', q2db(S.spec[o + b]).toFixed(0) + ' dB'], ['この時刻のピーク', Math.round(pb * binHz()) + ' Hz']];
+  for (const [k2, v] of items) { const s = document.createElement('span'), a = document.createElement('span'), bb = document.createElement('b'); a.className = 'k'; a.textContent = k2; bb.textContent = v; s.append(a, bb); el.append(s); }
+}
+
+// ---------------- recording ----------------
+let actx = null, stream = null, node = null, srcNode = null, monOn = false, wake = null;
+const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}registerProcessor('cap',Cap);`;
+function setStatus(html) { $('status').innerHTML = html; }
+function onSamples(buf) {
+  if (state !== 'rec') return;
+  const room = S.samples.length - S.len, n = Math.min(room, buf.length);
+  S.samples.set(buf.subarray(0, n), S.len); S.len += n;
+  computeFrames(); dirtyOv = true;
+  if (S.len >= S.samples.length) stopRec();
+}
+async function startRec() {
+  stopPlay();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('このブラウザではマイクが使えません。HTTPS のページで開いてください。'); return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  } catch (e) { setStatus('マイクを使えませんでした（' + (e.name === 'NotAllowedError' ? '許可されていません' : e.message) + '）'); return; }
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  await actx.resume();
+  const secs = +$('dur').value;
+  S = newStore(actx.sampleRate, Math.round(secs * actx.sampleRate), +$('fft').value);
+  srcNode = actx.createMediaStreamSource(stream);
+  const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
+  try {
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await actx.audioWorklet.addModule(url);
+    node = new AudioWorkletNode(actx, 'cap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+    node.port.onmessage = e => onSamples(e.data);
+  } catch (e) {
+    node = actx.createScriptProcessor(2048, 1, 1);
+    node.onaudioprocess = e => onSamples(new Float32Array(e.inputBuffer.getChannelData(0)));
+  }
+  srcNode.connect(node); node.connect(sink);
+  if (monOn) srcNode.connect(actx.destination);
+  try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { wake = null; }
+  state = 'rec'; tapT = null; playT = null; hist = []; readout();
+  if (V.f1 > nyq()) V.f1 = nyq();
+  $('bRec').classList.add('on'); $('bRec').querySelector('span').textContent = '録音停止';
+  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'file']) $(id).disabled = true;
+  loopRec();
+}
+function loopRec() {
+  if (state !== 'rec') return;
+  const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, 10);
+  V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
+  setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒');
+  draw(); requestAnimationFrame(loopRec);
+}
+function stopRec() {
+  if (state !== 'rec') return;
+  state = 'idle';
+  try { srcNode.disconnect(); node.disconnect(); } catch (e) {}
+  stream.getTracks().forEach(t => t.stop()); actx.close(); actx = null;
+  try { wake && wake.release(); } catch (e) {}
+  computeFrames();
+  $('bRec').classList.remove('on'); $('bRec').querySelector('span').textContent = '録音開始';
+  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'file']) $(id).disabled = false;
+  fullTime(); clampV(); dirtyOv = true;
+  setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。');
+  draw();
+}
+
+// re-analyse whole recording (FFT size change / file load)
+async function analyse(samples, len, sr) {
+  state = 'proc';
+  const old = S ? { f0: V.f0, f1: V.f1 } : null;
+  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len;
+  while (computeFrames(300)) { setStatus('解析中 ' + Math.round(S.frames / S.capFrames * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
+  state = 'idle';
+  if (old) { V.f0 = old.f0; V.f1 = old.f1; }
+  fullTime(); clampV(); dirtyOv = true; tapT = null; readout();
+  $('bPlay').disabled = $('bSave').disabled = false;
+  setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）');
+  resText(); draw();
+}
+function resText() { const N = +$('fft').value, sr = S ? S.sr : 48000; $('res').textContent = '周波数の細かさ 約' + (sr / N).toFixed(1) + ' Hz・時間の細かさ 約' + (N / 4 / sr * 1000).toFixed(0) + ' ms'; }
+
+// ---------------- playback ----------------
+let pctx = null, psrc = null, pStart = 0, pFrom = 0;
+function startPlay() {
+  if (!S || !S.len) return;
+  pctx = pctx || new (window.AudioContext || window.webkitAudioContext)();
+  pctx.resume();
+  const buf = pctx.createBuffer(1, S.len, S.sr); buf.copyToChannel(S.samples.subarray(0, S.len), 0);
+  psrc = pctx.createBufferSource(); psrc.buffer = buf; psrc.connect(pctx.destination);
+  pFrom = tapT != null ? tapT : (V.t0 > 0.01 ? V.t0 : 0);
+  if (pFrom >= dur() - 0.01) pFrom = 0;
+  psrc.start(0, pFrom); pStart = pctx.currentTime;
+  psrc.onended = () => { if (psrc) stopPlay(); };
+  $('bPlay').textContent = '■ 停止';
+  tickPlay();
+}
+function tickPlay() {
+  if (!psrc) return;
+  playT = pFrom + (pctx.currentTime - pStart);
+  if (playT > V.t1 || playT < V.t0) { const w = V.t1 - V.t0; V.t0 = playT - w * 0.1; V.t1 = V.t0 + w; clampV(); }
+  draw(); requestAnimationFrame(tickPlay);
+}
+function stopPlay() { if (psrc) { const s = psrc; psrc = null; try { s.stop(); } catch (e) {} } playT = null; $('bPlay').textContent = '▶ 再生'; req(); }
+
+// ---------------- gestures ----------------
+const ptr = new Map(); let g = null, lastTap = 0;
+const loc = (e, el = cv) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, loc(e));
+  const p = [...ptr.values()];
+  if (p.length === 1) g = { k: 'one', s: p[0], v: { ...V }, moved: false };
+  else if (p.length === 2) {
+    const dx = Math.abs(p[0].x - p[1].x), dy = Math.abs(p[0].y - p[1].y);
+    g = { k: 'pinch', dx: Math.max(dx, 30), dy: Math.max(dy, 30), ux: dx > 40 || dy <= 40, uy: dy > 40, c: { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 }, v: { ...V } };
+    box = null; gesturing = true; push();
+  }
+});
+cv.addEventListener('pointermove', e => {
+  if (!ptr.has(e.pointerId) || !g) return; ptr.set(e.pointerId, loc(e)); const p = [...ptr.values()];
+  const rec = state === 'rec';
+  if (g.k === 'one' && p.length === 1) {
+    const d = { x: p[0].x - g.s.x, y: p[0].y - g.s.y };
+    if (!g.moved && Math.hypot(d.x, d.y) > 6) { g.moved = true; gesturing = true; if (mode === 'pan') push(); }
+    if (!g.moved) return;
+    if (mode === 'box' && !rec) { box = { a: g.s, b: p[0] }; req(); return; }
+    if (!rec) { const sx = (g.v.t1 - g.v.t0) / P.w; V.t0 = g.v.t0 - d.x * sx; V.t1 = g.v.t1 - d.x * sx; }
+    const a = fd(g.v.f0), b = fd(g.v.f1), sy = (b - a) / P.h; V.f0 = df(a + d.y * sy); V.f1 = df(b + d.y * sy);
+    clampV(); dirtyOv = true; req();
+  } else if (g.k === 'pinch' && p.length === 2) {
+    const dx = Math.max(Math.abs(p[0].x - p[1].x), 30), dy = Math.max(Math.abs(p[0].y - p[1].y), 30), c = { x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+    if (g.ux && !rec) {
+      const k = g.dx / dx, ct = g.v.t0 + (g.c.x - P.l) / P.w * (g.v.t1 - g.v.t0), w = (g.v.t1 - g.v.t0) * k;
+      V.t0 = ct - (c.x - P.l) / P.w * w; V.t1 = V.t0 + w;
+    }
+    if (g.uy) {
+      const a = fd(g.v.f0), b = fd(g.v.f1), k = g.dy / dy, cf = b - (g.c.y - P.t) / P.h * (b - a), hh = (b - a) * k;
+      const nb = cf + (c.y - P.t) / P.h * hh; V.f1 = df(nb); V.f0 = df(nb - hh);
+    }
+    clampV(); dirtyOv = true; req();
+  }
+});
+function up(e) {
+  if (!ptr.has(e.pointerId)) return; const p = ptr.get(e.pointerId); ptr.delete(e.pointerId);
+  if (g && g.k === 'one' && !g.moved && state !== 'rec') {
+    const now = Date.now();
+    if (now - lastTap < 320) { lastTap = 0; push(); fullTime(); V.f0 = 0; V.f1 = Math.min(10000, nyq()); if (logF) V.f0 = LOGMIN; clampV(); tapT = null; dirtyOv = true; readout(); req(); }
+    else { lastTap = now; if (p.x >= P.l && p.x <= P.l + P.w && p.y >= P.t && p.y <= P.t + P.h && S && S.frames) { tapT = Math.min(tAt(p.x), dur()); tapF = fAt(p.y); readout(); req(); } }
+  } else if (g && g.k === 'one' && mode === 'box' && box) {
+    const a = box.a, b = box.b; box = null;
+    if (Math.abs(a.x - b.x) > 12 || Math.abs(a.y - b.y) > 12) {
+      push();
+      if (Math.abs(a.x - b.x) > 12) { const t0 = tAt(Math.min(a.x, b.x)), t1 = tAt(Math.max(a.x, b.x)); V.t0 = t0; V.t1 = t1; }
+      if (Math.abs(a.y - b.y) > 12) { const f1 = fAt(Math.min(a.y, b.y)), f0 = fAt(Math.max(a.y, b.y)); V.f0 = f0; V.f1 = f1; }
+      clampV(); dirtyOv = true;
+    }
+    req();
+  }
+  if (ptr.size === 0) { g = null; if (gesturing) { gesturing = false; req(); } }
+  else if (ptr.size === 1) { g = { k: 'one', s: [...ptr.values()][0], v: { ...V }, moved: true }; }
+}
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => {
+  e.preventDefault(); const r = loc(e), k = Math.exp(e.deltaY * 0.0015);
+  if (e.shiftKey) { const a = fd(V.f0), b = fd(V.f1), c = b - (r.y - P.t) / P.h * (b - a); V.f0 = df(c - (c - a) * k); V.f1 = df(c + (b - c) * k); dirtyOv = true; }
+  else if (state !== 'rec') { const c = tAt(r.x); V.t0 = c - (c - V.t0) * k; V.t1 = c + (V.t1 - c) * k; }
+  clampV(); req();
+}, { passive: false });
+
+// overview drag
+let ovDrag = false;
+function ovMove(e) { if (!S || state === 'rec') return; const r = ov.getBoundingClientRect(), c = (e.clientX - r.left) / r.width * dur(), w = V.t1 - V.t0; V.t0 = c - w / 2; V.t1 = c + w / 2; clampV(); req(); }
+ov.addEventListener('pointerdown', e => { ov.setPointerCapture(e.pointerId); ovDrag = true; push(); ovMove(e); });
+ov.addEventListener('pointermove', e => { if (ovDrag) ovMove(e); });
+ov.addEventListener('pointerup', () => ovDrag = false); ov.addEventListener('pointercancel', () => ovDrag = false);
+
+// ---------------- controls ----------------
+$('bRec').onclick = () => state === 'rec' ? stopRec() : state === 'idle' && startRec();
+$('bMon').onclick = () => {
+  monOn = !monOn; $('bMon').setAttribute('aria-pressed', monOn);
+  if (actx && srcNode) { try { monOn ? srcNode.connect(actx.destination) : srcNode.disconnect(actx.destination); } catch (e) {} }
+  if (monOn) setStatus('モニター：録音中の音をそのまま流します。ハウリングを防ぐためイヤホンを使ってください。');
+};
+$('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
+function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); }
+$('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box');
+$('bUndo').onclick = () => { const h = hist.pop(); if (!h) return; V = h; clampV(); dirtyOv = true; req(); };
+$('bAll').onclick = () => { push(); fullTime(); V.f0 = logF ? LOGMIN : 0; V.f1 = nyq(); clampV(); dirtyOv = true; req(); };
+const PRESETS = [[0, 1000, '〜1k'], [0, 2000, '〜2k'], [0, 5000, '〜5k'], [0, 10000, '〜10k'], [0, Infinity, '全帯域']];
+for (const [a, b, l] of PRESETS) {
+  const bt = document.createElement('button'); bt.textContent = l;
+  bt.onclick = () => { push(); V.f0 = logF ? LOGMIN : a; V.f1 = Math.min(b, nyq()); clampV(); dirtyOv = true; req(); };
+  $('presets').append(bt);
+}
+$('bLog').onclick = () => { logF = !logF; $('bLog').setAttribute('aria-pressed', logF); if (logF && V.f0 < LOGMIN) V.f0 = LOGMIN; if (!logF && V.f0 <= LOGMIN) V.f0 = 0; clampV(); dirtyOv = true; req(); };
+$('fApply').onclick = () => { const a = parseFloat($('fMin').value), b = parseFloat($('fMax').value); if (!isFinite(a) || !isFinite(b) || a === b) return; push(); V.f0 = Math.min(a, b); V.f1 = Math.max(a, b); clampV(); dirtyOv = true; req(); };
+for (const id of ['fMin', 'fMax']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { $('fApply').click(); e.target.blur(); } });
+for (const id of ['top', 'range']) $(id).addEventListener('input', () => { buildLut(); save(); req(); });
+$('bAuto').onclick = () => {
+  if (!S || !S.frames) return;
+  const hist2 = new Uint32Array(256); let n = 0;
+  const k0 = Math.max(0, Math.round((V.t0 * S.sr - S.N / 2) / S.hop)), k1 = Math.min(S.frames - 1, Math.round((V.t1 * S.sr - S.N / 2) / S.hop));
+  const b0 = Math.max(0, Math.round(V.f0 / binHz())), b1 = Math.min(S.bins - 1, Math.round(V.f1 / binHz()));
+  for (let k = k0; k <= k1; k++) for (let b = b0; b <= b1; b++) { hist2[S.spec[k * S.bins + b]]++; n++; }
+  let acc = 0, q = 255; for (; q > 0; q--) { acc += hist2[q]; if (acc > n * 0.003) break; }
+  $('top').value = Math.min(0, Math.max(-100, Math.round(q2db(q) + 3))); buildLut(); save(); req();
+};
+$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr); };
+$('dur').onchange = save;
+$('bSave').onclick = () => {
+  if (!S || !S.len) return;
+  const n = S.len, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, S.sr, true); v.setUint32(28, S.sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  const d = new Date(), p2 = x => String(x).padStart(2, '0');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  a.download = `voice-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.wav`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f || state !== 'idle') return;
+  stopPlay(); setStatus('読み込み中…');
+  try {
+    pctx = pctx || new (window.AudioContext || window.webkitAudioContext)();
+    const ab = await pctx.decodeAudioData(await f.arrayBuffer());
+    const n = ab.length, mono = new Float32Array(n);
+    for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ab.numberOfChannels; }
+    if (V.f1 > ab.sampleRate / 2) V.f1 = ab.sampleRate / 2;
+    await analyse(mono, n, ab.sampleRate);
+  } catch (err) { setStatus('読み込めませんでした：' + err.message); state = 'idle'; }
+  e.target.value = '';
+};
+addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea')) return;
+  if (e.key === ' ' && S && S.len && state === 'idle') { e.preventDefault(); $('bPlay').click(); }
+  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && state === 'idle') { const w = V.t1 - V.t0, s = (e.key === 'ArrowLeft' ? -1 : 1) * w * 0.15; V.t0 += s; V.t1 += s; clampV(); req(); }
+});
+
+// settings memory
+function save() { try { localStorage.setItem('voiceprint-settings', JSON.stringify({ top: $('top').value, range: $('range').value, fft: $('fft').value, dur: $('dur').value })); } catch (e) {} }
+try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'); if (s) for (const k of ['top', 'range', 'fft', 'dur']) if (s[k] != null) $(k).value = s[k]; } catch (e) {}
+
+const ro = new ResizeObserver(() => { dirtyOv = true; req(); }); ro.observe($('chart')); ro.observe($('ovw'));
+buildLut(); resText(); V.t1 = +$('dur').value; draw();
+}

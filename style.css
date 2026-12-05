@@ -1,0 +1,56 @@
+/* VOICE: 計測器。静かで正確、指で扱いやすい。
+   IDEA: 暗い計測画面に、声が光の帯として流れていく。
+   PICTURE: 主役は大きなスペクトログラム。下に全体マップ。
+   COLOUR and TYPE: 夜の地色、赤い録音ボタン、青い選択枠。Figtree + Noto Sans JP。
+   LAYOUT: 見出し→録音→読み取り値→グラフ→全体マップ→操作→設定。 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6470,#9aa4b2);--line:light-dark(#e4e7ec,#262d37);--panel:light-dark(#f4f6f9,#161b22);--acc:light-dark(#0a5cff,#5b93ff);--rec:#e6261f;--plot:#05060a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,"Noto Sans JP",system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(14px,3vw,36px) max(4vw,12px)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
+.dot{display:inline-block;width:.62em;height:.62em;border-radius:50%;background:var(--rec);margin-right:.3em;vertical-align:.04em}
+.lead{color:var(--mute);margin:0 0 14px;max-width:70ch}
+.rec{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px}
+.status{flex:1 1 220px;color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums}
+.status b{color:var(--ink)}
+.read{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;min-height:34px;padding:4px 2px;font-variant-numeric:tabular-nums}
+.read b{font-size:18px}.read .k{color:var(--mute);font-size:14px;margin-right:4px}
+.read .hint{color:var(--mute);font-size:14px}
+.chart{position:relative;height:clamp(320px,58vh,600px);border-radius:14px;overflow:hidden;background:var(--plot)}
+.chart canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.empty[hidden]{display:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;color:#8b94a3;font-size:15px;pointer-events:none}
+.ov{position:relative;height:56px;margin-top:8px;border-radius:10px;overflow:hidden;background:var(--plot)}
+.ov canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden}
+.seg button{border:0;border-radius:0}
+.seg button+button{border-left:1.5px solid var(--ink)}
+button,.file{font:600 15px/1 Figtree,"Noto Sans JP",sans-serif;min-height:44px;padding:0 16px;border:1.5px solid var(--ink);border-radius:999px;background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button.big{min-height:52px;padding:0 22px;font-size:17px}
+.rec-btn{background:var(--rec);border-color:var(--rec);color:#fff}
+.rec-btn i{width:14px;height:14px;border-radius:50%;background:#fff}
+.rec-btn.on i{border-radius:3px}
+.rec-btn.on{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 8px rgba(230,38,31,.18)}}
+@media(prefers-reduced-motion:reduce){.rec-btn.on{animation:none}}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.panel{margin-top:14px;padding:12px;background:var(--panel);border-radius:14px;display:grid;gap:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.lab{font-weight:700;margin-right:4px}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+.presets button{padding:0 12px}
+.num,.sel,.rng{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
+input[type=number],select{font:16px Figtree,"Noto Sans JP",sans-serif;min-height:44px;padding:0 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input[type=number]{width:100px;text-align:right}
+input[type=range]{width:min(42vw,200px);accent-color:var(--acc);min-height:44px}
+output{min-width:4.5em;color:var(--ink);font-variant-numeric:tabular-nums}
+.note{font-size:13px;color:var(--mute)}
+.file input{display:none}
+details.more{margin-top:18px;border-top:1px solid var(--line);padding-top:8px}
+summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
+ul.help{margin:10px 0 0;padding-left:1.2em;color:var(--mute);font-size:14px}
+@media(max-width:600px){button,.file{padding:0 13px;font-size:14px}.bar{gap:6px}.rng{width:100%}input[type=range]{flex:1}}
