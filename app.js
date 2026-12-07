@@ -37,7 +37,7 @@ const q2db = q => q * 140 / 255 - 140;
 let S = null;
 function newStore(sr, capSamples, N) {
   const hop = N / 4, bins = N / 2, capFrames = Math.max(1, Math.floor(Math.max(0, capSamples - N) / hop) + 1);
-  return { sr, N, hop, bins, samples: new Float32Array(capSamples), len: 0, spec: new Uint8Array(capFrames * bins), frames: 0, capFrames, fft: makeFFT(N) };
+  return { at: new Date(), name: '', sr, N, hop, bins, samples: new Float32Array(capSamples), len: 0, spec: new Uint8Array(capFrames * bins), frames: 0, capFrames, fft: makeFFT(N) };
 }
 function computeFrames(limit = Infinity) {
   let n = 0;
@@ -53,7 +53,7 @@ const frameT = k => (k * S.hop + S.N / 2) / S.sr;
 
 // ---------------- view ----------------
 let V = { t0: 0, t1: 10, f0: 0, f1: 10000 }, logF = false, hist = [], mode = 'pan';
-let state = 'idle', tapT = null, tapF = null, playT = null, liveWin = 10;
+let sel = null, state = 'idle', tapT = null, tapF = null, playT = null, liveWin = 10;
 const LOGMIN = 20;
 const fd = f => logF ? Math.log10(Math.max(f, LOGMIN)) : f;   // Hz → display space
 const df = d => logF ? 10 ** d : d;                            // display space → Hz
@@ -166,6 +166,7 @@ function draw() {
     const x = px(tapT), y = py(tapF); ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.moveTo(P.l, y); ctx.lineTo(P.l + P.w, y); ctx.stroke(); ctx.setLineDash([]);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1;
   }
+  if (sel) { const x0 = px(sel.a), x1 = px(sel.b); ctx.fillStyle = 'rgba(91,147,255,.22)'; ctx.fillRect(x0, P.t, x1 - x0, P.h); ctx.strokeStyle = '#5b93ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, P.t); ctx.lineTo(x0, P.t + P.h); ctx.moveTo(x1, P.t); ctx.lineTo(x1, P.t + P.h); ctx.stroke(); ctx.lineWidth = 1; }
   if (playT != null) { const x = px(playT); ctx.strokeStyle = '#ff4136'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.stroke(); }
   if (g && g.k === 'pinch') {
     const s = g.ux ? '↔ 時間方向' : '↕ 周波数方向';
@@ -187,6 +188,7 @@ function drawOv() {
   const D = Math.max(dur(), 0.05), l = V.t0 / D * w, r = V.t1 / D * w;
   octx.fillStyle = 'rgba(5,6,10,.55)'; octx.fillRect(0, 0, l, h); octx.fillRect(r, 0, w - r, h);
   octx.strokeStyle = '#5b93ff'; octx.lineWidth = 2; octx.strokeRect(l + 1, 1, Math.max(2, r - l - 2), h - 2);
+  if (sel) { octx.fillStyle = 'rgba(91,147,255,.45)'; octx.fillRect(sel.a / D * w, 0, Math.max(2, (sel.b - sel.a) / D * w), h); }
   if (playT != null) { octx.fillStyle = '#ff4136'; octx.fillRect(playT / D * w - 1, 0, 2, h); }
 }
 function inputs() {
@@ -198,13 +200,17 @@ let raf = 0; const req = () => { if (!raf) raf = requestAnimationFrame(() => { r
 // ---------------- readout ----------------
 function readout() {
   const el = $('read'); el.textContent = '';
-  if (tapT == null || !S || !S.frames) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
+  const items = readItems();
+  if (!items) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
+  for (const [k2, v] of items) { const s = document.createElement('span'), a = document.createElement('span'), bb = document.createElement('b'); a.className = 'k'; a.textContent = k2; bb.textContent = v; s.append(a, bb); el.append(s); }
+}
+function readItems() {
+  if (tapT == null || !S || !S.frames) return null;
   const k = Math.max(0, Math.min(S.frames - 1, Math.round((tapT * S.sr - S.N / 2) / S.hop)));
   const b = Math.max(0, Math.min(S.bins - 1, Math.round(tapF / binHz())));
   const o = k * S.bins; let pb = Math.max(0, Math.round(V.f0 / binHz())), pm = -1;
   for (let i = pb, e = Math.min(S.bins - 1, Math.round(V.f1 / binHz())); i <= e; i++) if (S.spec[o + i] > pm) { pm = S.spec[o + i]; pb = i; }
-  const items = [['時刻', tapT.toFixed(3) + ' 秒'], ['周波数', Math.round(tapF) + ' Hz'], ['強さ', q2db(S.spec[o + b]).toFixed(0) + ' dB'], ['この時刻のピーク', Math.round(pb * binHz()) + ' Hz']];
-  for (const [k2, v] of items) { const s = document.createElement('span'), a = document.createElement('span'), bb = document.createElement('b'); a.className = 'k'; a.textContent = k2; bb.textContent = v; s.append(a, bb); el.append(s); }
+  return [['時刻', tapT.toFixed(3) + ' 秒'], ['周波数', Math.round(tapF) + ' Hz'], ['強さ', q2db(S.spec[o + b]).toFixed(0) + ' dB'], ['この時刻のピーク', Math.round(pb * binHz()) + ' Hz']];
 }
 
 // ---------------- recording ----------------
@@ -242,10 +248,10 @@ async function startRec() {
   srcNode.connect(node); node.connect(sink);
   if (monOn) srcNode.connect(actx.destination);
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { wake = null; }
-  state = 'rec'; tapT = null; playT = null; hist = []; readout();
+  state = 'rec'; tapT = null; playT = null; hist = []; sel = null; selUI(); readout();
   if (V.f1 > nyq()) V.f1 = nyq();
   $('bRec').classList.add('on'); $('bRec').querySelector('span').textContent = '録音停止';
-  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'file']) $(id).disabled = true;
+  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file']) $(id).disabled = true;
   loopRec();
 }
 function loopRec() {
@@ -263,22 +269,22 @@ function stopRec() {
   try { wake && wake.release(); } catch (e) {}
   computeFrames();
   $('bRec').classList.remove('on'); $('bRec').querySelector('span').textContent = '録音開始';
-  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'file']) $(id).disabled = false;
+  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file']) $(id).disabled = false;
   fullTime(); clampV(); dirtyOv = true;
   setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。');
   draw();
 }
 
 // re-analyse whole recording (FFT size change / file load)
-async function analyse(samples, len, sr) {
+async function analyse(samples, len, sr, meta) {
   state = 'proc';
   const old = S ? { f0: V.f0, f1: V.f1 } : null;
-  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len;
+  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; }
   while (computeFrames(300)) { setStatus('解析中 ' + Math.round(S.frames / S.capFrames * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
   state = 'idle';
   if (old) { V.f0 = old.f0; V.f1 = old.f1; }
   fullTime(); clampV(); dirtyOv = true; tapT = null; readout();
-  $('bPlay').disabled = $('bSave').disabled = false;
+  for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = false; selUI();
   setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）');
   resText(); draw();
 }
@@ -294,7 +300,9 @@ function startPlay() {
   psrc = pctx.createBufferSource(); psrc.buffer = buf; psrc.connect(pctx.destination);
   pFrom = tapT != null ? tapT : (V.t0 > 0.01 ? V.t0 : 0);
   if (pFrom >= dur() - 0.01) pFrom = 0;
-  psrc.start(0, pFrom); pStart = pctx.currentTime;
+  if (sel) { if (!(tapT != null && tapT >= sel.a && tapT < sel.b)) pFrom = sel.a; psrc.start(0, pFrom, sel.b - pFrom); }
+  else psrc.start(0, pFrom);
+  pStart = pctx.currentTime;
   psrc.onended = () => { if (psrc) stopPlay(); };
   $('bPlay').textContent = '■ 停止';
   tickPlay();
@@ -328,6 +336,7 @@ cv.addEventListener('pointermove', e => {
     if (!g.moved && Math.hypot(d.x, d.y) > 6) { g.moved = true; gesturing = true; g.ax = Math.abs(d.x) > Math.abs(d.y) * 2 ? 'x' : Math.abs(d.y) > Math.abs(d.x) * 2 ? 'y' : 'xy'; if (mode === 'pan') push(); }
     if (!g.moved) return;
     if (mode === 'box' && !rec) { box = { a: g.s, b: p[0] }; req(); return; }
+    if (mode === 'sel' && !rec && S && S.len) { const t0 = Math.max(0, Math.min(dur(), tAt(g.s.x))), t1 = Math.max(0, Math.min(dur(), tAt(p[0].x))); sel = { a: Math.min(t0, t1), b: Math.max(t0, t1) }; selUI(); req(); return; }
     if (!rec && g.ax !== 'y') { const sx = (g.v.t1 - g.v.t0) / P.w; V.t0 = g.v.t0 - d.x * sx; V.t1 = g.v.t1 - d.x * sx; }
     if (g.ax !== 'x') { const a = fd(g.v.f0), b = fd(g.v.f1), sy = (b - a) / P.h; V.f0 = df(a + d.y * sy); V.f1 = df(b + d.y * sy); }
     clampV(); dirtyOv = true; req();
@@ -361,6 +370,7 @@ function up(e) {
     }
     req();
   }
+  if (ptr.size === 0 && sel && sel.b - sel.a < 0.02) { sel = null; selUI(); req(); }
   if (ptr.size === 0) { g = null; if (gesturing) { gesturing = false; req(); } }
   else if (ptr.size === 1) { g = { k: 'one', s: [...ptr.values()][0], v: { ...V }, moved: true, ax: 'xy' }; }
 }
@@ -409,8 +419,8 @@ $('bMon').onclick = () => {
   if (monOn) setStatus('モニター：録音中の音をそのまま流します。ハウリングを防ぐためイヤホンを使ってください。');
 };
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
-function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); }
-$('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box');
+function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
+$('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box'); $('mSel').onclick = () => setMode('sel');
 $('bUndo').onclick = () => { const h = hist.pop(); if (!h) return; V = h; clampV(); dirtyOv = true; req(); };
 $('bAll').onclick = () => { push(); fullTime(); V.f0 = logF ? LOGMIN : 0; V.f1 = nyq(); clampV(); dirtyOv = true; req(); };
 const PRESETS = [[0, 1000, '〜1k'], [0, 2000, '〜2k'], [0, 5000, '〜5k'], [0, 10000, '〜10k'], [0, Infinity, '全帯域']];
@@ -432,18 +442,64 @@ $('bAuto').onclick = () => {
   let acc = 0, q = 255; for (; q > 0; q--) { acc += hist2[q]; if (acc > n * 0.003) break; }
   $('top').value = Math.min(0, Math.max(-100, Math.round(q2db(q) + 3))); buildLut(); save(); req();
 };
-$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr); };
+$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name }); };
 $('dur').onchange = save;
-$('bSave').onclick = () => {
-  if (!S || !S.len) return;
-  const n = S.len, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+// ---------------- saving ----------------
+const p2 = x => String(x).padStart(2, '0');
+const stamp = d => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
+const when = d => `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
+const base = () => 'voice-' + stamp(S.at) + (S.name ? '-' + S.name.replace(/[\\/:*?"<>|\s]+/g, '_') : '');
+const sec = t => t.toFixed(2);
+function selUI() {
+  $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
+  if (sel) $('selTxt').textContent = sec(sel.a) + '〜' + sec(sel.b) + ' 秒（' + sec(sel.b - sel.a) + ' 秒）';
+}
+$('bSelClear').onclick = () => { sel = null; selUI(); req(); };
+function wavBlob(t0, t1) {
+  const i0 = Math.max(0, Math.floor(t0 * S.sr)), i1 = Math.min(S.len, Math.ceil(t1 * S.sr)), n = Math.max(0, i1 - i0);
+  const b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, S.sr, true); v.setUint32(28, S.sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
-  const d = new Date(), p2 = x => String(x).padStart(2, '0');
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
-  a.download = `voice-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.wav`;
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i0 + i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  return new Blob([b], { type: 'audio/wav' });
+}
+function download(blob, name) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  setStatus('保存しました：' + name.replace(/[<>&]/g, ''));
+}
+function saveWav(t0, t1, whole) { if (!S || !S.len) return; download(wavBlob(t0, t1), base() + (whole ? '' : `_${sec(t0)}-${sec(t1)}s`) + '.wav'); }
+$('bSave').onclick = () => saveWav(0, dur(), true);
+$('bSaveView').onclick = () => saveWav(Math.max(0, V.t0), Math.min(dur(), V.t1));
+$('bSaveSel').onclick = () => sel && saveWav(sel.a, sel.b);
+
+// screenshot: the visible spectrogram plus the numbers above it, as one PNG
+function shotBlob() {
+  draw();
+  const k = cv.width / cv.clientWidth, items = readItems(), lines = [];
+  if (items) {
+    const t = items.map(([a, b]) => a + ' ' + b);
+    if (cv.clientWidth < 620) { lines.push({ t: t.slice(0, 2).join('　'), big: true }); lines.push({ t: t.slice(2).join('　'), big: true }); }
+    else lines.push({ t: t.join('　'), big: true });
+  }
+  lines.push({ t: `表示 ${sec(V.t0)}〜${sec(V.t1)} 秒・${Math.round(V.f0)}〜${Math.round(V.f1)} Hz${logF ? '（対数目盛）' : ''}・FFT ${S.N}` });
+  lines.push({ t: `録音 ${when(S.at)}・全長 ${sec(dur())} 秒・${S.sr} Hz` + (S.name ? '・' + S.name : '') + (sel ? `・選択 ${sec(sel.a)}〜${sec(sel.b)} 秒` : '') });
+  const pad = 12 * k, lh = 24 * k, head = pad * 2 + lh * lines.length;
+  const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height + head;
+  const x = c.getContext('2d'); x.fillStyle = '#05060a'; x.fillRect(0, 0, c.width, c.height);
+  x.textBaseline = 'middle';
+  lines.forEach((l, i) => { x.font = `${l.big ? 700 : 400} ${(l.big ? 16 : 13) * k}px Figtree,"Noto Sans JP",sans-serif`; x.fillStyle = l.big ? '#ffffff' : '#c3cad5'; x.fillText(l.t, pad, pad + lh * (i + 0.5), c.width - pad * 2); });
+  x.drawImage(cv, 0, head);
+  return new Promise(r => c.toBlob(r, 'image/png'));
+}
+const shotName = () => base() + `_${sec(V.t0)}-${sec(V.t1)}s.png`;
+async function saveShot() { if (!S || !S.frames) return; download(await shotBlob(), shotName()); }
+$('bShot').onclick = saveShot; $('bShot2').onclick = saveShot;
+try { if (navigator.canShare && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] })) $('bShare').hidden = false; } catch (e) {}
+$('bShare').onclick = async () => {
+  if (!S || !S.frames) return;
+  try { await navigator.share({ files: [new File([await shotBlob()], shotName(), { type: 'image/png' })], title: '声紋' }); }
+  catch (e) { if (e.name !== 'AbortError') setStatus('共有できませんでした。「声紋を画像で保存」を使ってください。'); }
 };
 $('file').onchange = async e => {
   const f = e.target.files[0]; if (!f || state !== 'idle') return;
@@ -454,7 +510,7 @@ $('file').onchange = async e => {
     const n = ab.length, mono = new Float32Array(n);
     for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ab.numberOfChannels; }
     if (V.f1 > ab.sampleRate / 2) V.f1 = ab.sampleRate / 2;
-    await analyse(mono, n, ab.sampleRate);
+    sel = null; await analyse(mono, n, ab.sampleRate, { at: new Date(f.lastModified || Date.now()), name: f.name.replace(/\.[^.]+$/, '') });
   } catch (err) { setStatus('読み込めませんでした：' + err.message); state = 'idle'; }
   e.target.value = '';
 };

@@ -62,3 +62,7 @@ body.full{overflow:hidden}
 body.full .chart{position:fixed;inset:0;height:auto;border-radius:0;z-index:10}
 body.full .read{position:fixed;left:0;right:0;bottom:0;z-index:11;background:rgba(5,6,10,.8);color:#eef1f5;padding:4px 12px;min-height:0}
 body.full .read .hint{display:none}
+.save{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.selinfo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;padding:6px 6px 6px 14px;border-radius:999px;background:rgba(91,147,255,.16);width:fit-content;max-width:100%;font-variant-numeric:tabular-nums}
+.selinfo[hidden]{display:none}
+.zoom button:disabled{opacity:.35}
