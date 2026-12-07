@@ -55,7 +55,8 @@ details.more{margin-top:18px;border-top:1px solid var(--line);padding-top:8px}
 summary{font-weight:700;cursor:pointer;min-height:44px;display:flex;align-items:center}
 ul.help{margin:10px 0 0;padding-left:1.2em;color:var(--mute);font-size:14px}
 @media(max-width:600px){button,.file{padding:0 13px;font-size:14px}.bar{gap:6px}.rng{width:100%}input[type=range]{flex:1}}
-.zoom{position:absolute;top:8px;right:8px;display:flex;gap:6px;z-index:2}
+.zoom{position:absolute;top:8px;right:8px;left:48px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;z-index:2;pointer-events:none}
+.zoom button{pointer-events:auto}
 .zoom button{min-height:40px;min-width:44px;padding:0 10px;border:0;border-radius:10px;background:rgba(20,24,32,.72);color:#eef1f5;font-size:16px;backdrop-filter:blur(4px)}
 .zoom button[aria-pressed=true]{background:#5b93ff;color:#fff}
 body.full{overflow:hidden}
@@ -66,3 +67,5 @@ body.full .read .hint{display:none}
 .selinfo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;padding:6px 6px 6px 14px;border-radius:999px;background:rgba(91,147,255,.16);width:fit-content;max-width:100%;font-variant-numeric:tabular-nums}
 .selinfo[hidden]{display:none}
 .zoom button:disabled{opacity:.35}
+@media(max-width:420px){.zoom{gap:4px;top:6px;right:6px}.zoom button{min-width:38px;min-height:38px;padding:0 6px;font-size:14px}}
+@media(max-width:340px){.zoom button{min-width:34px;padding:0 4px;font-size:13px}}
