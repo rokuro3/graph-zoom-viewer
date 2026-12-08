@@ -69,3 +69,4 @@ body.full .read .hint{display:none}
 .zoom button:disabled{opacity:.35}
 @media(max-width:420px){.zoom{gap:4px;top:6px;right:6px}.zoom button{min-width:38px;min-height:38px;padding:0 6px;font-size:14px}}
 @media(max-width:340px){.zoom button{min-width:34px;padding:0 4px;font-size:13px}}
+.chk{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:14px;color:var(--mute)}.chk input{width:20px;height:20px;accent-color:var(--acc)}

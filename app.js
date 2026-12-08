@@ -291,13 +291,20 @@ async function analyse(samples, len, sr, meta) {
 function resText() { const N = +$('fft').value, sr = S ? S.sr : 48000; $('res').textContent = '周波数の細かさ 約' + (sr / N).toFixed(1) + ' Hz・時間の細かさ 約' + (N / 4 / sr * 1000).toFixed(0) + ' ms'; }
 
 // ---------------- playback ----------------
-let pctx = null, psrc = null, pStart = 0, pFrom = 0;
+let pctx = null, psrc = null, pgain = null, pStart = 0, pFrom = 0;
+// playback volume: fixed % or "auto" = raise the loudest point of the recording to 90 % of full scale
+function gainVal() {
+  const v = $('vol').value; if (v !== 'auto') return +v;
+  if (!S || !S.len) return 1;
+  if (S.peakLen !== S.len) { let pk = 0; for (let i = 0; i < S.len; i++) { const x = Math.abs(S.samples[i]); if (x > pk) pk = x; } S.peak = pk; S.peakLen = S.len; }
+  return S.peak > 0 ? Math.max(1, Math.min(30, 0.9 / S.peak)) : 1;
+}
 function startPlay() {
   if (!S || !S.len) return;
   pctx = pctx || new (window.AudioContext || window.webkitAudioContext)();
   pctx.resume();
   const buf = pctx.createBuffer(1, S.len, S.sr); buf.copyToChannel(S.samples.subarray(0, S.len), 0);
-  psrc = pctx.createBufferSource(); psrc.buffer = buf; psrc.connect(pctx.destination);
+  psrc = pctx.createBufferSource(); psrc.buffer = buf; pgain = pctx.createGain(); pgain.gain.value = gainVal(); psrc.connect(pgain); pgain.connect(pctx.destination);
   pFrom = tapT != null ? tapT : (V.t0 > 0.01 ? V.t0 : 0);
   if (pFrom >= dur() - 0.01) pFrom = 0;
   if (sel) { if (!(tapT != null && tapT >= sel.a && tapT < sel.b)) pFrom = sel.a; psrc.start(0, pFrom, sel.b - pFrom); }
@@ -444,6 +451,8 @@ $('bAuto').onclick = () => {
 };
 $('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name }); };
 $('dur').onchange = save;
+$('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); };
+$('volSave').onchange = save;
 // ---------------- saving ----------------
 const p2 = x => String(x).padStart(2, '0');
 const stamp = d => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
@@ -460,7 +469,8 @@ function wavBlob(t0, t1) {
   const b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
   v.setUint32(24, S.sr, true); v.setUint32(28, S.sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
-  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i0 + i])); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
+  const gk = $('volSave').checked ? gainVal() : 1;
+  for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i0 + i] * gk)); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
   return new Blob([b], { type: 'audio/wav' });
 }
 function download(blob, name) {
@@ -521,8 +531,8 @@ addEventListener('keydown', e => {
 });
 
 // settings memory
-function save() { try { localStorage.setItem('voiceprint-settings', JSON.stringify({ top: $('top').value, range: $('range').value, fft: $('fft').value, dur: $('dur').value })); } catch (e) {} }
-try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'); if (s) for (const k of ['top', 'range', 'fft', 'dur']) if (s[k] != null) $(k).value = s[k]; } catch (e) {}
+function save() { try { localStorage.setItem('voiceprint-settings', JSON.stringify({ top: $('top').value, range: $('range').value, fft: $('fft').value, dur: $('dur').value, vol: $('vol').value, volSave: $('volSave').checked })); } catch (e) {} }
+try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'); if (s) for (const k of ['top', 'range', 'fft', 'dur', 'vol']) if (s[k] != null) $(k).value = s[k]; if (s && s.volSave) $('volSave').checked = true; } catch (e) {}
 
 const ro = new ResizeObserver(() => { dirtyOv = true; req(); }); ro.observe($('chart')); ro.observe($('ovw'));
 buildLut(); resText(); V.t1 = +$('dur').value; draw();

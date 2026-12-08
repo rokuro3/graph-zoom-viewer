@@ -43,6 +43,11 @@
 
   <div class="bar">
     <button id="bPlay" class="big" disabled>▶ 再生</button>
+    <label class="sel">再生音量
+      <select id="vol">
+        <option value="auto">自動（聞きやすく）</option><option value="1">100%（元の音量）</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="1.75">175%</option><option value="2">200%</option><option value="3">300%</option><option value="5">500%</option>
+      </select>
+    </label>
     <div class="seg" role="group" aria-label="操作モード">
       <button id="mPan" aria-pressed="true">指で移動</button><button id="mBox" aria-pressed="false">囲んで拡大</button><button id="mSel" aria-pressed="false">範囲選択</button>
     </div>
@@ -58,6 +63,7 @@
     <button id="bSaveView" disabled>表示範囲の音声</button>
     <button id="bSaveSel" disabled>選択範囲の音声</button>
     <button id="bSave" disabled>全体の音声</button>
+    <label class="chk"><input type="checkbox" id="volSave"> 保存する音声にも再生音量を反映</label>
   </div>
 
   <div class="panel">
