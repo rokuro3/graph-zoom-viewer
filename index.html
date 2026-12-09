@@ -18,13 +18,14 @@
 
   <section class="rec" aria-label="録音">
     <button id="bRec" class="big rec-btn"><i></i><span>録音開始</span></button>
+    <button id="bMic" aria-pressed="false" title="マイクの音を声紋とレベルでリアルタイムに表示します（保存はしません）">マイク入力開始</button>
     <label class="sel">録音時間
       <select id="dur">
         <option value="5">5秒</option><option value="10" selected>10秒</option><option value="30">30秒</option><option value="60">60秒</option><option value="120">120秒</option>
       </select>
     </label>
-    <button id="bMon" aria-pressed="false" title="録音中の音をそのまま聞く（イヤホン推奨）">モニター</button>
-    <div class="status" id="status" role="status">マイクの使用を許可すると録音できます。</div>
+    <button id="bMon" aria-pressed="false" title="マイクに入った音をイヤホンで聞く（スピーカーだとハウリングします）">モニター（イヤホンで聞く）</button>
+    <div class="status" id="status" role="status">「マイク入力開始」で入ってくる音を声紋とレベルで確認できます。「録音開始」でその時点から保存します。</div>
     <div class="meter" id="meter" hidden aria-hidden="true"><div class="mtrack"><i id="mCover"></i><b id="mPeak"></b></div><span class="mclip" id="mClip">音割れ</span><div class="mscale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div></div>
   </section>
 

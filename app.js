@@ -53,6 +53,8 @@ const frameT = k => (k * S.hop + S.N / 2) / S.sr;
 
 // ---------------- view ----------------
 let V = { t0: 0, t1: 10, f0: 0, f1: 10000 }, logF = false, hist = [], mode = 'pan';
+// state: idle / proc / live (mic on, not saving) / rec (mic on, saving)
+const isLive = () => state === 'live' || state === 'rec';
 let sel = null, state = 'idle', tapT = null, tapF = null, playT = null, liveWin = 10;
 const LOGMIN = 20;
 const fd = f => logF ? Math.log10(Math.max(f, LOGMIN)) : f;   // Hz → display space
@@ -60,7 +62,7 @@ const df = d => logF ? 10 ** d : d;                            // display space 
 function clampV() {
   const D = dur(), minT = S ? Math.max(4 * S.hop / S.sr, 0.02) : 0.05;
   let w = Math.min(D, Math.max(minT, V.t1 - V.t0));
-  if (state !== 'rec') { if (V.t0 < 0) V.t0 = 0; if (V.t0 + w > D) V.t0 = Math.max(0, D - w); V.t1 = V.t0 + w; }
+  if (!isLive()) { if (V.t0 < 0) V.t0 = 0; if (V.t0 + w > D) V.t0 = Math.max(0, D - w); V.t1 = V.t0 + w; }
   const lo = fd(logF ? LOGMIN : 0), hi = fd(nyq());
   let a = fd(Math.max(V.f0, logF ? LOGMIN : 0)), b = fd(V.f1);
   const minF = logF ? 0.05 : 20, span = Math.min(hi - lo, Math.max(minF, b - a));
@@ -140,7 +142,7 @@ function draw() {
   P.l = narrow ? 42 : 52; P.b = narrow ? 22 : 26; P.w = Math.max(10, w - P.l - P.r); P.h = Math.max(10, h - P.t - P.b);
   ctx.fillStyle = '#05060a'; ctx.fillRect(0, 0, w, h);
   // while a finger moves, stretch the last rendered picture (fast) and re-render coarsely at most every 90 ms
-  const now = performance.now(), sc = state === 'rec' ? 1 : gesturing ? 0.6 : Math.min(dpr, 2);
+  const now = performance.now(), sc = isLive() ? 1 : gesturing ? 0.6 : Math.min(dpr, 2);
   ctx.imageSmoothingEnabled = true;
   if (gesturing && cache && cache.log === logF && now - cache.at < 90) {
     const W = off.width, H = off.height, ct = cache.t1 - cache.t0, cf = fd(cache.f1) - fd(cache.f0);
@@ -182,7 +184,7 @@ function draw() {
 function drawOv() {
   const [w, h] = fit(ov, octx);
   const now = performance.now();
-  if (dirtyOv && (state !== 'rec' || now - lastOv > 300)) { renderTo(ovOff, ovOffx, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), 0, Math.max(dur(), 0.05), V.f0, V.f1); dirtyOv = false; lastOv = now; }
+  if (dirtyOv && (!isLive() || now - lastOv > 300)) { renderTo(ovOff, ovOffx, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)), 0, Math.max(dur(), 0.05), V.f0, V.f1); dirtyOv = false; lastOv = now; }
   octx.drawImage(ovOff, 0, 0, w, h);
   if (!S || !S.frames) return;
   const D = Math.max(dur(), 0.05), l = V.t0 / D * w, r = V.t1 / D * w;
@@ -229,26 +231,37 @@ function drawMeter(v) {
   $('mClip').classList.toggle('on', lvClip > 0);
 }
 function setStatus(html) { $('status').innerHTML = html; }
+const LOCKED = ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file'];
+const LIVE_SECS = 60;   // rolling buffer while the mic is on but not recording
+let keptS = null;       // the last recording, shown again when the mic is turned off without recording
 function onSamples(buf) {
-  if (state !== 'rec') return;
+  if (!isLive()) return;
+  if (state === 'live' && S.samples.length - S.len < buf.length) dropOldest();
   const room = S.samples.length - S.len, n = Math.min(room, buf.length);
   for (let i = 0; i < n; i++) { const x = Math.abs(buf[i]); if (x > lvRecent) lvRecent = x; if (x >= CLIP) lvClip++; }
   S.samples.set(buf.subarray(0, n), S.len); S.len += n;
   computeFrames(); dirtyOv = true;
-  if (S.len >= S.samples.length) stopRec();
+  if (state === 'rec' && S.len >= S.samples.length) stopRec();
 }
-async function startRec() {
+// live buffer full: forget the older half (a whole number of FFT hops, so frames stay aligned)
+function dropOldest() {
+  const df = Math.max(1, Math.floor(S.len / 2 / S.hop)), ds = df * S.hop;
+  S.samples.copyWithin(0, ds, S.len); S.len -= ds;
+  S.spec.copyWithin(0, df * S.bins, S.frames * S.bins); S.frames = Math.max(0, S.frames - df);
+}
+function liveStore() { return newStore(actx.sampleRate, Math.round(LIVE_SECS * actx.sampleRate), +$('fft').value); }
+function resetLevels() { lvPeak = 0; lvClip = 0; lvRecent = 0; mHold = 0; drawMeter(0); }
+// turn the mic input on: live voiceprint + level meter, nothing is kept until recording starts
+async function micOn() {
   stopPlay();
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('このブラウザではマイクが使えません。HTTPS のページで開いてください。'); return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('このブラウザではマイクが使えません。HTTPS のページで開いてください。'); return false; }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-  } catch (e) { setStatus('マイクを使えませんでした（' + (e.name === 'NotAllowedError' ? '許可されていません' : e.message) + '）'); return; }
+  } catch (e) { setStatus('マイクを使えませんでした（' + (e.name === 'NotAllowedError' ? '許可されていません' : e.message) + '）'); return false; }
   actx = new (window.AudioContext || window.webkitAudioContext)();
   await actx.resume();
-  const secs = +$('dur').value;
-  S = newStore(actx.sampleRate, Math.round(secs * actx.sampleRate), +$('fft').value);
-  lvPeak = 0; lvClip = 0; lvRecent = 0; mHold = 0;
-  $('meter').hidden = false; drawMeter(0);
+  keptS = S && S.len && state === 'idle' ? S : keptS;
+  S = liveStore();
   srcNode = actx.createMediaStreamSource(stream);
   const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
   try {
@@ -263,31 +276,57 @@ async function startRec() {
   srcNode.connect(node); node.connect(sink);
   if (monOn) srcNode.connect(actx.destination);
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { wake = null; }
-  state = 'rec'; tapT = null; playT = null; hist = []; sel = null; selUI(); readout();
+  state = 'live'; tapT = null; playT = null; sel = null; selUI(); readout();
   if (V.f1 > nyq()) V.f1 = nyq();
-  $('bRec').classList.add('on'); $('bRec').querySelector('span').textContent = '録音停止';
-  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file']) $(id).disabled = true;
-  loopRec();
+  $('meter').hidden = false; resetLevels();
+  $('bMic').setAttribute('aria-pressed', true); $('bMic').textContent = 'マイク入力停止';
+  for (const id of LOCKED) $(id).disabled = id !== 'dur';   // duration can still be chosen until recording starts
+  loopLive();
+  return true;
 }
-function loopRec() {
-  if (state !== 'rec') return;
+function closeMic() {
+  try { srcNode.disconnect(); node.disconnect(); } catch (e) {}
+  try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
+  try { actx.close(); } catch (e) {} actx = null; srcNode = null; node = null;
+  try { wake && wake.release(); } catch (e) {}
+  $('meter').hidden = true;
+  $('bMic').setAttribute('aria-pressed', false); $('bMic').textContent = 'マイク入力開始'; $('bMic').disabled = false;
+  for (const id of LOCKED) $(id).disabled = false;
+}
+// mic off without recording: go back to the last recording (if any)
+function micOff() {
+  if (state !== 'live') return;
+  state = 'idle'; closeMic();
+  S = keptS; keptS = null; hist = []; tapT = null;
+  if (S) { fullTime(); clampV(); setStatus('マイク入力を停止しました。前回の録音を表示しています。'); }
+  else { for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = true; setStatus('マイク入力を停止しました。'); }
+  dirtyOv = true; readout(); draw();
+}
+// start saving from now on (turns the mic on first if needed)
+async function startRec() {
+  if (state === 'idle' && !(await micOn())) return;
+  if (state !== 'live') return;
+  S = newStore(actx.sampleRate, Math.round(+$('dur').value * actx.sampleRate), +$('fft').value);
+  keptS = null; hist = []; resetLevels();
+  state = 'rec';
+  $('bMic').disabled = true; $('dur').disabled = true;
+  $('bRec').classList.add('on'); $('bRec').querySelector('span').textContent = '録音停止';
+}
+function loopLive() {
+  if (!isLive()) return;
   const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, liveWin);
   V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
   if (lvRecent > lvPeak) lvPeak = lvRecent;
   const pct = Math.round(lvRecent * 100); drawMeter(lvRecent); lvRecent *= 0.9;
-  setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '') );
-  draw(); requestAnimationFrame(loopRec);
+  const lv = '　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '');
+  setStatus(state === 'rec' ? '<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒' + lv : '<b>マイク入力中</b>（まだ録音していません）' + lv);
+  draw(); requestAnimationFrame(loopLive);
 }
 function stopRec() {
   if (state !== 'rec') return;
-  state = 'idle';
-  $('meter').hidden = true;
-  try { srcNode.disconnect(); node.disconnect(); } catch (e) {}
-  stream.getTracks().forEach(t => t.stop()); actx.close(); actx = null;
-  try { wake && wake.release(); } catch (e) {}
+  state = 'idle'; closeMic();
   computeFrames();
   $('bRec').classList.remove('on'); $('bRec').querySelector('span').textContent = '録音開始';
-  for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file']) $(id).disabled = false;
   fullTime(); clampV(); dirtyOv = true;
   setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。<br><small>最大レベル ' + Math.round(lvPeak * 100) + '%' + (lvClip ? '・<b style="color:#e33">音割れあり（' + lvClip + ' サンプル。入力の音量を下げてください）</b>' : '・音割れなし') + '</small>');
   draw();
@@ -355,7 +394,7 @@ cv.addEventListener('pointerdown', e => {
 });
 cv.addEventListener('pointermove', e => {
   if (!ptr.has(e.pointerId) || !g) return; ptr.set(e.pointerId, loc(e)); const p = [...ptr.values()];
-  const rec = state === 'rec';
+  const rec = isLive();
   if (g.k === 'one' && p.length === 1) {
     const d = { x: p[0].x - g.s.x, y: p[0].y - g.s.y };
     if (!g.moved && Math.hypot(d.x, d.y) > 6) { g.moved = true; gesturing = true; g.ax = Math.abs(d.x) > Math.abs(d.y) * 2 ? 'x' : Math.abs(d.y) > Math.abs(d.x) * 2 ? 'y' : 'xy'; if (mode === 'pan') push(); }
@@ -381,7 +420,7 @@ cv.addEventListener('pointermove', e => {
 });
 function up(e) {
   if (!ptr.has(e.pointerId)) return; const p = ptr.get(e.pointerId); ptr.delete(e.pointerId);
-  if (g && g.k === 'one' && !g.moved && state !== 'rec') {
+  if (g && g.k === 'one' && !g.moved && !isLive()) {
     const now = Date.now();
     if (now - lastTap < 320) { lastTap = 0; push(); fullTime(); V.f0 = 0; V.f1 = Math.min(10000, nyq()); if (logF) V.f0 = LOGMIN; clampV(); tapT = null; dirtyOv = true; readout(); req(); }
     else { lastTap = now; if (p.x >= P.l && p.x <= P.l + P.w && p.y >= P.t && p.y <= P.t + P.h && S && S.frames) { tapT = Math.min(tAt(p.x), dur()); tapF = fAt(p.y); readout(); req(); } }
@@ -403,20 +442,20 @@ cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('wheel', e => {
   e.preventDefault(); const r = loc(e), k = Math.exp(e.deltaY * 0.0015);
   if (e.shiftKey) { const a = fd(V.f0), b = fd(V.f1), c = b - (r.y - P.t) / P.h * (b - a); V.f0 = df(c - (c - a) * k); V.f1 = df(c + (b - c) * k); dirtyOv = true; }
-  else if (state !== 'rec') { const c = tAt(r.x); V.t0 = c - (c - V.t0) * k; V.t1 = c + (V.t1 - c) * k; }
+  else if (!isLive()) { const c = tAt(r.x); V.t0 = c - (c - V.t0) * k; V.t1 = c + (V.t1 - c) * k; }
   clampV(); req();
 }, { passive: false });
 
 // overview drag
 let ovDrag = false;
-function ovMove(e) { if (!S || state === 'rec') return; const r = ov.getBoundingClientRect(), c = (e.clientX - r.left) / r.width * dur(), w = V.t1 - V.t0; V.t0 = c - w / 2; V.t1 = c + w / 2; clampV(); req(); }
+function ovMove(e) { if (!S || isLive()) return; const r = ov.getBoundingClientRect(), c = (e.clientX - r.left) / r.width * dur(), w = V.t1 - V.t0; V.t0 = c - w / 2; V.t1 = c + w / 2; clampV(); req(); }
 ov.addEventListener('pointerdown', e => { ov.setPointerCapture(e.pointerId); ovDrag = true; push(); ovMove(e); });
 ov.addEventListener('pointermove', e => { if (ovDrag) ovMove(e); });
 ov.addEventListener('pointerup', () => ovDrag = false); ov.addEventListener('pointercancel', () => ovDrag = false);
 
 // ---------------- zoom buttons / fullscreen ----------------
 function zoomT(k) {
-  if (state === 'rec') { liveWin = Math.max(0.5, Math.min(S.samples.length / S.sr, liveWin * k)); return; }
+  if (isLive()) { liveWin = Math.max(0.5, Math.min(S.samples.length / S.sr, liveWin * k)); return; }
   push(); const c = tapT != null && tapT >= V.t0 && tapT <= V.t1 ? tapT : (V.t0 + V.t1) / 2, w = (V.t1 - V.t0) * k;
   V.t0 = c - (c - V.t0) * k; V.t1 = V.t0 + w; clampV(); dirtyOv = true; req();
 }
@@ -437,11 +476,12 @@ $('bFull').onclick = async () => {
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('full')) { document.body.classList.remove('full'); $('bFull').setAttribute('aria-pressed', false); req(); } });
 
 // ---------------- controls ----------------
-$('bRec').onclick = () => state === 'rec' ? stopRec() : state === 'idle' && startRec();
+$('bRec').onclick = () => state === 'rec' ? stopRec() : (state === 'idle' || state === 'live') && startRec();
+$('bMic').onclick = () => state === 'live' ? micOff() : state === 'idle' && micOn();
 $('bMon').onclick = () => {
   monOn = !monOn; $('bMon').setAttribute('aria-pressed', monOn);
   if (actx && srcNode) { try { monOn ? srcNode.connect(actx.destination) : srcNode.disconnect(actx.destination); } catch (e) {} }
-  if (monOn) setStatus('モニター：録音中の音をそのまま流します。ハウリングを防ぐためイヤホンを使ってください。');
+  if (monOn && !isLive()) setStatus('モニター：マイクに入った音をイヤホンに流します。マイク入力中と録音中に聞こえます。ハウリングを防ぐためイヤホンを使ってください。');
 };
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
 function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
