@@ -224,6 +224,15 @@ function describeMic(track) {
   return '入力: ' + (track.label || '不明なマイク') + '（エコー除去 ' + off('echoCancellation') + '・ノイズ抑制 ' + off('noiseSuppression') + '・自動音量 ' + off('autoGainControl') + '）';
 }
 const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}registerProcessor('cap',Cap);`;
+// level meter: bar = current level (linear, same % as the text), line = peak hold, lamp = clipping occurred
+let mHold = 0, mHoldT = 0;
+function drawMeter(v) {
+  const now = performance.now();
+  if (v >= mHold || now - mHoldT > 1500) { mHold = v; mHoldT = now; }
+  $('mCover').style.width = (100 - Math.min(100, v * 100)) + '%';
+  $('mPeak').style.left = 'calc(' + Math.min(100, mHold * 100) + '% - 3px)';
+  $('mClip').classList.toggle('on', lvClip > 0);
+}
 function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 function setStatus(html) { $('status').innerHTML = html; }
 function onSamples(buf) {
@@ -244,7 +253,8 @@ async function startRec() {
   await actx.resume();
   const secs = +$('dur').value;
   S = newStore(actx.sampleRate, Math.round(secs * actx.sampleRate), +$('fft').value);
-  micInfo = describeMic(stream.getAudioTracks()[0]); lvPeak = 0; lvClip = 0; lvRecent = 0;
+  micInfo = describeMic(stream.getAudioTracks()[0]); lvPeak = 0; lvClip = 0; lvRecent = 0; mHold = 0;
+  $('meter').hidden = false; drawMeter(0);
   srcNode = actx.createMediaStreamSource(stream);
   const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
   try {
@@ -270,13 +280,14 @@ function loopRec() {
   const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, liveWin);
   V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
   if (lvRecent > lvPeak) lvPeak = lvRecent;
-  const pct = Math.round(lvRecent * 100); lvRecent *= 0.9;
+  const pct = Math.round(lvRecent * 100); drawMeter(lvRecent); lvRecent *= 0.9;
   setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '') + '<br><small>' + esc(micInfo) + '</small>');
   draw(); requestAnimationFrame(loopRec);
 }
 function stopRec() {
   if (state !== 'rec') return;
   state = 'idle';
+  $('meter').hidden = true;
   try { srcNode.disconnect(); node.disconnect(); } catch (e) {}
   stream.getTracks().forEach(t => t.stop()); actx.close(); actx = null;
   try { wake && wake.release(); } catch (e) {}
