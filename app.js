@@ -215,11 +215,21 @@ function readItems() {
 
 // ---------------- recording ----------------
 let actx = null, stream = null, node = null, srcNode = null, monOn = false, wake = null;
+// input diagnostics: which mic is used, whether the browser applied our settings, level and clipping
+let micInfo = '', lvPeak = 0, lvClip = 0, lvRecent = 0;
+const CLIP = 0.98;
+function describeMic(track) {
+  const st = track.getSettings ? track.getSettings() : {};
+  const off = k => st[k] === undefined ? '?' : (st[k] ? 'ON' : 'OFF');
+  return '入力: ' + (track.label || '不明なマイク') + '（エコー除去 ' + off('echoCancellation') + '・ノイズ抑制 ' + off('noiseSuppression') + '・自動音量 ' + off('autoGainControl') + '）';
+}
 const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}registerProcessor('cap',Cap);`;
+function esc(t) { return String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
 function setStatus(html) { $('status').innerHTML = html; }
 function onSamples(buf) {
   if (state !== 'rec') return;
   const room = S.samples.length - S.len, n = Math.min(room, buf.length);
+  for (let i = 0; i < n; i++) { const x = Math.abs(buf[i]); if (x > lvRecent) lvRecent = x; if (x >= CLIP) lvClip++; }
   S.samples.set(buf.subarray(0, n), S.len); S.len += n;
   computeFrames(); dirtyOv = true;
   if (S.len >= S.samples.length) stopRec();
@@ -234,6 +244,7 @@ async function startRec() {
   await actx.resume();
   const secs = +$('dur').value;
   S = newStore(actx.sampleRate, Math.round(secs * actx.sampleRate), +$('fft').value);
+  micInfo = describeMic(stream.getAudioTracks()[0]); lvPeak = 0; lvClip = 0; lvRecent = 0;
   srcNode = actx.createMediaStreamSource(stream);
   const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
   try {
@@ -258,7 +269,9 @@ function loopRec() {
   if (state !== 'rec') return;
   const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, liveWin);
   V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
-  setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒');
+  if (lvRecent > lvPeak) lvPeak = lvRecent;
+  const pct = Math.round(lvRecent * 100); lvRecent *= 0.9;
+  setStatus('<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '') + '<br><small>' + esc(micInfo) + '</small>');
   draw(); requestAnimationFrame(loopRec);
 }
 function stopRec() {
@@ -271,7 +284,7 @@ function stopRec() {
   $('bRec').classList.remove('on'); $('bRec').querySelector('span').textContent = '録音開始';
   for (const id of ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file']) $(id).disabled = false;
   fullTime(); clampV(); dirtyOv = true;
-  setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。');
+  setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。<br><small>最大レベル ' + Math.round(lvPeak * 100) + '%' + (lvClip ? '・<b style="color:#e33">音割れあり（' + lvClip + ' サンプル。入力の音量を下げてください）</b>' : '・音割れなし') + '<br>' + esc(micInfo) + '</small>');
   draw();
 }
 
