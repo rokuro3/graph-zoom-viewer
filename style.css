@@ -21,6 +21,8 @@ h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:80
 .mclip{font-size:13px;font-weight:700;padding:2px 8px;border-radius:999px;color:var(--mute);border:1.5px solid var(--line)}
 .mclip.on{color:#fff;background:#e6261f;border-color:#e6261f}
 .mscale{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
+.guide{flex:1 1 100%;margin:0;color:var(--mute);font-size:15px}
+.status:empty,.read:empty{display:none}
 .status{flex:1 1 220px;color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums}
 .status b{color:var(--ink)}
 .read{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;min-height:30px;padding:4px 2px 0;font-variant-numeric:tabular-nums}

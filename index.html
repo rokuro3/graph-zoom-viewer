@@ -17,6 +17,7 @@
   </header>
 
   <section class="rec" aria-label="録音">
+    <p class="guide">「マイク入力開始」で音を確認、「録音開始」で保存します。</p>
     <button id="bRec" class="big rec-btn"><i></i><span>録音開始</span></button>
     <button id="bMic" aria-pressed="false" title="マイクの音を声紋とレベルでリアルタイムに表示します（保存はしません）">マイク入力開始</button>
     <label class="sel">録音時間
@@ -25,7 +26,7 @@
       </select>
     </label>
     <button id="bMon" aria-pressed="false" title="マイクに入った音をイヤホンで聞く（スピーカーだとハウリングします）">モニター（イヤホンで聞く）</button>
-    <div class="status" id="status" role="status">「マイク入力開始」で音を確認、「録音開始」で保存します。</div>
+    <div class="status" id="status" role="status"></div>
     <div class="meter" id="meter" hidden aria-hidden="true"><div class="mtrack"><i id="mCover"></i><b id="mPeak"></b></div><span class="mclip" id="mClip">音割れ</span><div class="mscale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div></div>
   </section>
 
@@ -40,7 +41,7 @@
     </div>
   </div>
   <div class="ov" id="ovw"><canvas id="ov" aria-label="全体マップ"></canvas></div>
-  <div class="read" id="read"><span class="hint">グラフをタップすると時刻・周波数・強さが出ます。</span></div>
+  <div class="read" id="read"></div>
 
   <div class="bright" role="group" aria-label="明るさ">
     <button id="bAuto">明るさ自動</button>
