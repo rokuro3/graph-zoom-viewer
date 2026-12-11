@@ -2,7 +2,7 @@
    IDEA: 暗い計測画面に、声が光の帯として流れていく。
    PICTURE: 主役は大きなスペクトログラム。下に全体マップ。
    COLOUR and TYPE: 夜の地色、赤い録音ボタン、青い選択枠。Figtree + Noto Sans JP。
-   LAYOUT: 見出し→録音→読み取り値→グラフ→全体マップ→操作→設定。 */
+   LAYOUT: 見出し→録音（声紋のすぐ上）→グラフ→全体マップ→読み取り値→明るさ→再生・操作→保存→設定。よく使うボタンはグラフの上下に集める。 */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#111418,#eef1f5);--mute:light-dark(#5b6470,#9aa4b2);--line:light-dark(#e4e7ec,#262d37);--panel:light-dark(#f4f6f9,#161b22);--acc:light-dark(#0a5cff,#5b93ff);--rec:#e6261f;--plot:#05060a}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -12,7 +12,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,"Noto
 h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:800;text-wrap:balance}
 .dot{display:inline-block;width:.62em;height:.62em;border-radius:50%;background:var(--rec);margin-right:.3em;vertical-align:.04em}
 .lead{color:var(--mute);margin:0 0 14px;max-width:70ch}
-.rec{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:6px}
+.rec{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin-bottom:10px}
 .meter{flex:1 1 100%;display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center}
 .meter[hidden]{display:none}
 .mtrack{position:relative;height:18px;border-radius:6px;overflow:hidden;background:linear-gradient(90deg,#1fb85a 0%,#1fb85a 70%,#f2c21b 70%,#f2c21b 90%,#e6261f 90%)}
@@ -23,7 +23,7 @@ h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:80
 .mscale{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
 .status{flex:1 1 220px;color:var(--mute);font-size:15px;font-variant-numeric:tabular-nums}
 .status b{color:var(--ink)}
-.read{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;min-height:34px;padding:4px 2px;font-variant-numeric:tabular-nums}
+.read{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;min-height:30px;padding:4px 2px 0;font-variant-numeric:tabular-nums}
 .read b{font-size:18px}.read .k{color:var(--mute);font-size:14px;margin-right:4px}
 .read .hint{color:var(--mute);font-size:14px}
 .chart{position:relative;height:clamp(320px,58vh,600px);border-radius:14px;overflow:hidden;background:var(--plot)}
@@ -33,6 +33,7 @@ h1{font-size:clamp(26px,4vw,40px);line-height:1.05;margin:0 0 6px;font-weight:80
 .ov{position:relative;height:56px;margin-top:8px;border-radius:10px;overflow:hidden;background:var(--plot)}
 .ov canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 .bar{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.bright{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;margin-top:6px}
 .seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:999px;overflow:hidden}
 .seg button{border:0;border-radius:0}
 .seg button+button{border-left:1.5px solid var(--ink)}

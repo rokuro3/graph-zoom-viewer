@@ -25,11 +25,9 @@
       </select>
     </label>
     <button id="bMon" aria-pressed="false" title="マイクに入った音をイヤホンで聞く（スピーカーだとハウリングします）">モニター（イヤホンで聞く）</button>
-    <div class="status" id="status" role="status">「マイク入力開始」で入ってくる音を声紋とレベルで確認できます。「録音開始」でその時点から保存します。</div>
+    <div class="status" id="status" role="status">「マイク入力開始」で音を確認、「録音開始」で保存します。</div>
     <div class="meter" id="meter" hidden aria-hidden="true"><div class="mtrack"><i id="mCover"></i><b id="mPeak"></b></div><span class="mclip" id="mClip">音割れ</span><div class="mscale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div></div>
   </section>
-
-  <div class="read" id="read"><span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</span></div>
 
   <div class="chart" id="chart">
     <canvas id="cv" aria-label="スペクトログラム" role="img"></canvas>
@@ -42,6 +40,13 @@
     </div>
   </div>
   <div class="ov" id="ovw"><canvas id="ov" aria-label="全体マップ"></canvas></div>
+  <div class="read" id="read"><span class="hint">グラフをタップすると時刻・周波数・強さが出ます。</span></div>
+
+  <div class="bright" role="group" aria-label="明るさ">
+    <button id="bAuto">明るさ自動</button>
+    <label class="rng">明るさ <input type="range" id="top" min="-100" max="0" step="1" value="-30"><output id="topO"></output></label>
+    <label class="rng">コントラスト <input type="range" id="range" min="20" max="120" step="1" value="70"><output id="rangeO"></output></label>
+  </div>
 
   <div class="bar">
     <button id="bPlay" class="big" disabled>▶ 再生</button>
@@ -80,11 +85,6 @@
       <button id="fApply">この範囲で見る</button>
     </div>
     <div class="row">
-      <label class="rng">明るさ <input type="range" id="top" min="-100" max="0" step="1" value="-30"><output id="topO"></output></label>
-      <label class="rng">コントラスト <input type="range" id="range" min="20" max="120" step="1" value="70"><output id="rangeO"></output></label>
-      <button id="bAuto">明るさ自動</button>
-    </div>
-    <div class="row">
       <label class="sel">細かさ（FFT）
         <select id="fft">
           <option value="1024">1024（時間重視）</option><option value="2048">2048</option><option value="4096" selected>4096（標準）</option><option value="8192">8192（周波数重視）</option>
@@ -100,6 +100,7 @@
       <label class="file">音声ファイルを開く<input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg"></label>
     </div>
     <ul class="help">
+      <li>スマホ：2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</li>
       <li>パソコン：ホイールで時間方向に拡大、Shift＋ホイールで周波数方向に拡大、ドラッグで移動。</li>
       <li>「囲んで拡大」：見たい部分を四角くなぞると、そこだけが画面いっぱいになります。</li>
       <li>タップした位置から再生します。再生中は縦線が動きます。範囲を選択しているときは、その範囲だけを再生します。</li>

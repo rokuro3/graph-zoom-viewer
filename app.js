@@ -203,7 +203,7 @@ let raf = 0; const req = () => { if (!raf) raf = requestAnimationFrame(() => { r
 function readout() {
   const el = $('read'); el.textContent = '';
   const items = readItems();
-  if (!items) { el.innerHTML = '<span class="hint">録音後、グラフをタップすると時刻・周波数・強さが出ます。2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</span>'; return; }
+  if (!items) { el.innerHTML = '<span class="hint">グラフをタップすると時刻・周波数・強さが出ます。</span>'; return; }
   for (const [k2, v] of items) { const s = document.createElement('span'), a = document.createElement('span'), bb = document.createElement('b'); a.className = 'k'; a.textContent = k2; bb.textContent = v; s.append(a, bb); el.append(s); }
 }
 function readItems() {
