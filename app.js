@@ -328,6 +328,7 @@ function stopRec() {
   computeFrames();
   $('bRec').classList.remove('on'); $('bRec').querySelector('span').textContent = '録音開始';
   fullTime(); clampV(); dirtyOv = true;
+  if ($('autoB').checked) autoLevel();
   setStatus('録音 ' + dur().toFixed(1) + ' 秒。指で広げて拡大できます。<br><small>最大レベル ' + Math.round(lvPeak * 100) + '%' + (lvClip ? '・<b style="color:#e33">音割れあり（' + lvClip + ' サンプル。入力の音量を下げてください）</b>' : '・音割れなし') + '</small>');
   draw();
 }
@@ -342,6 +343,7 @@ async function analyse(samples, len, sr, meta) {
   if (old) { V.f0 = old.f0; V.f1 = old.f1; }
   fullTime(); clampV(); dirtyOv = true; tapT = null; readout();
   for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = false; selUI();
+  if ($('autoB').checked) autoLevel();
   setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）');
   resText(); draw();
 }
@@ -497,16 +499,22 @@ for (const [a, b, l] of PRESETS) {
 $('bLog').onclick = () => { logF = !logF; $('bLog').setAttribute('aria-pressed', logF); if (logF && V.f0 < LOGMIN) V.f0 = LOGMIN; if (!logF && V.f0 <= LOGMIN) V.f0 = 0; clampV(); dirtyOv = true; req(); };
 $('fApply').onclick = () => { const a = parseFloat($('fMin').value), b = parseFloat($('fMax').value); if (!isFinite(a) || !isFinite(b) || a === b) return; push(); V.f0 = Math.min(a, b); V.f1 = Math.max(a, b); clampV(); dirtyOv = true; req(); };
 for (const id of ['fMin', 'fMax']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { $('fApply').click(); e.target.blur(); } });
-for (const id of ['top', 'range']) $(id).addEventListener('input', () => { buildLut(); save(); req(); });
-$('bAuto').onclick = () => {
+// moving a slider by hand turns the automatic adjustment off
+for (const id of ['top', 'range']) $(id).addEventListener('input', () => { $('autoB').checked = false; buildLut(); save(); req(); });
+// brightness from the visible part: the loudest 0.3 % of cells become the brightest colour
+function autoLevel() {
   if (!S || !S.frames) return;
   const hist2 = new Uint32Array(256); let n = 0;
   const k0 = Math.max(0, Math.round((V.t0 * S.sr - S.N / 2) / S.hop)), k1 = Math.min(S.frames - 1, Math.round((V.t1 * S.sr - S.N / 2) / S.hop));
   const b0 = Math.max(0, Math.round(V.f0 / binHz())), b1 = Math.min(S.bins - 1, Math.round(V.f1 / binHz()));
   for (let k = k0; k <= k1; k++) for (let b = b0; b <= b1; b++) { hist2[S.spec[k * S.bins + b]]++; n++; }
   let acc = 0, q = 255; for (; q > 0; q--) { acc += hist2[q]; if (acc > n * 0.003) break; }
-  $('top').value = Math.min(0, Math.max(-100, Math.round(q2db(q) + 3))); buildLut(); save(); req();
-};
+  const nv = Math.min(0, Math.max(-100, Math.round(q2db(q) + 3)));
+  if (nv !== +$('top').value) { $('top').value = nv; buildLut(); req(); }
+}
+$('bAuto').onclick = () => { autoLevel(); save(); };
+$('autoB').onchange = () => { save(); if ($('autoB').checked) autoLevel(); };
+setInterval(() => { if ($('autoB').checked && !gesturing && state !== 'proc') autoLevel(); }, 2000);
 $('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name }); };
 $('dur').onchange = save;
 $('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); };
@@ -536,12 +544,53 @@ function download(blob, name) {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
   setStatus('保存しました：' + name.replace(/[<>&]/g, ''));
 }
-function saveWav(t0, t1, whole) { if (!S || !S.len) return; download(wavBlob(t0, t1), base() + (whole ? '' : `_${sec(t0)}-${sec(t1)}s`) + '.wav'); }
-$('bSave').onclick = () => saveWav(0, dur(), true);
-$('bSaveView').onclick = () => saveWav(Math.max(0, V.t0), Math.min(dur(), V.t1));
-$('bSaveSel').onclick = () => sel && saveWav(sel.a, sel.b);
+// MP3 encoder (vendor/lamejs.iife.js) is loaded only the first time an MP3 is saved
+let lameP = null;
+function loadLame() {
+  if (window.lamejs) return Promise.resolve();
+  return lameP = lameP || new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = 'vendor/lamejs.iife.js';
+    s.onload = res; s.onerror = () => { lameP = null; rej(new Error('MP3 変換の部品を読み込めませんでした')); };
+    document.head.append(s);
+  });
+}
+const MP3_RATES = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+async function mp3Blob(t0, t1, kbps) {
+  await loadLame();
+  const i0 = Math.max(0, Math.floor(t0 * S.sr)), i1 = Math.min(S.len, Math.ceil(t1 * S.sr)), gk = $('volSave').checked ? gainVal() : 1;
+  const enc = new lamejs.Mp3Encoder(1, S.sr, kbps), CH = 1152 * 16, buf = new Int16Array(CH), out = [];
+  let k = 0;
+  for (let p = i0; p < i1; p += CH) {
+    const n = Math.min(CH, i1 - p);
+    for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[p + i] * gk)); buf[i] = s < 0 ? s * 0x8000 : s * 0x7fff; }
+    const d = enc.encodeBuffer(n === CH ? buf : buf.subarray(0, n)); if (d.length) out.push(new Uint8Array(d));
+    if (++k % 20 === 0) { setStatus('MP3 に変換中 ' + Math.round((p - i0) / (i1 - i0) * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
+  }
+  const e = enc.flush(); if (e.length) out.push(new Uint8Array(e));
+  return new Blob(out, { type: 'audio/mpeg' });
+}
+const AUDIO_BTNS = ['bSave', 'bSaveView', 'bSaveSel'];
+async function saveAudio(t0, t1, whole) {
+  if (!S || !S.len) return;
+  const name = base() + (whole ? '' : `_${sec(t0)}-${sec(t1)}s`);
+  let f = $('afmt').value;
+  if (f !== 'wav' && !MP3_RATES.includes(S.sr)) f = 'wav';   // MP3 cannot hold this sample rate
+  if (f === 'wav') { download(wavBlob(t0, t1), name + '.wav'); return; }
+  const was = AUDIO_BTNS.map(id => $(id).disabled); AUDIO_BTNS.forEach(id => $(id).disabled = true);
+  try { download(await mp3Blob(t0, t1, f === 'mp3-192' ? 192 : 128), name + '.mp3'); }
+  catch (err) { setStatus('MP3 で保存できませんでした（' + String(err.message).replace(/[<>&]/g, '') + '）。詳細設定で WAV を選んでください。'); }
+  finally { AUDIO_BTNS.forEach((id, i) => $(id).disabled = was[i]); selUI(); }
+}
+$('bSave').onclick = () => saveAudio(0, dur(), true);
+$('bSaveView').onclick = () => saveAudio(Math.max(0, V.t0), Math.min(dur(), V.t1));
+$('bSaveSel').onclick = () => sel && saveAudio(sel.a, sel.b);
+function fmtNote() {
+  const a = { 'mp3-128': 'MP3 128kbps', 'mp3-192': 'MP3 192kbps', wav: 'WAV' }[$('afmt').value], i = $('ifmt').value === 'png' ? 'PNG' : 'JPEG';
+  $('fmtNote').textContent = '音声は ' + a + '、画像は ' + i + ' で保存（詳細設定で変更）';
+}
+$('afmt').onchange = $('ifmt').onchange = () => { fmtNote(); save(); };
 
-// screenshot: the visible spectrogram plus the numbers above it, as one PNG
+// screenshot: the visible spectrogram plus the numbers above it, as one JPEG (or PNG)
 function shotBlob() {
   draw();
   const k = cv.width / cv.clientWidth, items = readItems(), lines = [];
@@ -558,19 +607,21 @@ function shotBlob() {
   x.textBaseline = 'middle';
   lines.forEach((l, i) => { x.font = `${l.big ? 700 : 400} ${(l.big ? 16 : 13) * k}px Figtree,"Noto Sans JP",sans-serif`; x.fillStyle = l.big ? '#ffffff' : '#c3cad5'; x.fillText(l.t, pad, pad + lh * (i + 0.5), c.width - pad * 2); });
   x.drawImage(cv, 0, head);
-  return new Promise(r => c.toBlob(r, 'image/png'));
+  return new Promise(r => c.toBlob(r, imgType(), 0.92));
 }
-const shotName = () => base() + `_${sec(V.t0)}-${sec(V.t1)}s.png`;
+const imgType = () => $('ifmt').value === 'png' ? 'image/png' : 'image/jpeg';
+const shotName = () => base() + `_${sec(V.t0)}-${sec(V.t1)}s` + ($('ifmt').value === 'png' ? '.png' : '.jpg');
 async function saveShot() { if (!S || !S.frames) return; download(await shotBlob(), shotName()); }
 $('bShot').onclick = saveShot; $('bShot2').onclick = saveShot;
-try { if (navigator.canShare && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] })) $('bShare').hidden = false; } catch (e) {}
+try { if (navigator.canShare && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) $('bShare').hidden = false; } catch (e) {}
 $('bShare').onclick = async () => {
   if (!S || !S.frames) return;
-  try { await navigator.share({ files: [new File([await shotBlob()], shotName(), { type: 'image/png' })], title: '声紋' }); }
+  try { await navigator.share({ files: [new File([await shotBlob()], shotName(), { type: imgType() })], title: '声紋' }); }
   catch (e) { if (e.name !== 'AbortError') setStatus('共有できませんでした。「声紋を画像で保存」を使ってください。'); }
 };
-$('file').onchange = async e => {
-  const f = e.target.files[0]; if (!f || state !== 'idle') return;
+async function loadFile(f) {
+  if (!f) return;
+  if (state !== 'idle') { setStatus('マイク入力中・録音中はファイルを開けません。先に止めてください。'); return; }
   stopPlay(); setStatus('読み込み中…');
   try {
     pctx = pctx || new (window.AudioContext || window.webkitAudioContext)();
@@ -579,9 +630,16 @@ $('file').onchange = async e => {
     for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i] / ab.numberOfChannels; }
     if (V.f1 > ab.sampleRate / 2) V.f1 = ab.sampleRate / 2;
     sel = null; await analyse(mono, n, ab.sampleRate, { at: new Date(f.lastModified || Date.now()), name: f.name.replace(/\.[^.]+$/, '') });
-  } catch (err) { setStatus('読み込めませんでした：' + err.message); state = 'idle'; }
-  e.target.value = '';
-};
+  } catch (err) { setStatus('読み込めませんでした：' + String(err.message || '音声ファイルではないようです').replace(/[<>&]/g, '')); state = 'idle'; }
+}
+$('file').onchange = async e => { await loadFile(e.target.files[0]); e.target.value = ''; };
+// drag & drop anywhere on the page (PC)
+let dragN = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN++; document.body.classList.add('dropping'); });
+addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragN <= 0) { dragN = 0; document.body.classList.remove('dropping'); } });
+addEventListener('drop', e => { if (!hasFiles(e)) return; e.preventDefault(); dragN = 0; document.body.classList.remove('dropping'); loadFile(e.dataTransfer.files[0]); });
 addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
   if (e.key === ' ' && S && S.len && state === 'idle') { e.preventDefault(); $('bPlay').click(); }
@@ -589,9 +647,9 @@ addEventListener('keydown', e => {
 });
 
 // settings memory
-function save() { try { localStorage.setItem('voiceprint-settings', JSON.stringify({ top: $('top').value, range: $('range').value, fft: $('fft').value, dur: $('dur').value, vol: $('vol').value, volSave: $('volSave').checked })); } catch (e) {} }
-try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'); if (s) for (const k of ['top', 'range', 'fft', 'dur', 'vol']) if (s[k] != null) $(k).value = s[k]; if (s && s.volSave) $('volSave').checked = true; } catch (e) {}
+function save() { try { localStorage.setItem('voiceprint-settings', JSON.stringify({ top: $('top').value, range: $('range').value, fft: $('fft').value, dur: $('dur').value, vol: $('vol').value, volSave: $('volSave').checked, afmt: $('afmt').value, ifmt: $('ifmt').value, autoB: $('autoB').checked })); } catch (e) {} }
+try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'); if (s) for (const k of ['top', 'range', 'fft', 'dur', 'vol', 'afmt', 'ifmt']) if (s[k] != null) $(k).value = s[k]; if (s && s.volSave) $('volSave').checked = true; if (s && s.autoB === false) $('autoB').checked = false; } catch (e) {}
 
 const ro = new ResizeObserver(() => { dirtyOv = true; req(); }); ro.observe($('chart')); ro.observe($('ovw'));
-buildLut(); resText(); V.t1 = +$('dur').value; draw();
+buildLut(); resText(); fmtNote(); V.t1 = +$('dur').value; draw();
 }

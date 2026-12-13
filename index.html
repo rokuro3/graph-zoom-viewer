@@ -17,7 +17,7 @@
   </header>
 
   <section class="rec" aria-label="録音">
-    <p class="guide">「マイク入力開始」で音を確認、「録音開始」で保存します。</p>
+    <p class="guide">「マイク入力開始」で音を確認、「録音開始」で保存します。保存済みの音声は「音声ファイルを開く」から（パソコンは画面にドロップしても開けます）。</p>
     <button id="bRec" class="big rec-btn"><i></i><span>録音開始</span></button>
     <button id="bMic" aria-pressed="false" title="マイクの音を声紋とレベルでリアルタイムに表示します（保存はしません）">マイク入力開始</button>
     <label class="sel">録音時間
@@ -26,6 +26,7 @@
       </select>
     </label>
     <button id="bMon" aria-pressed="false" title="マイクに入った音をイヤホンで聞く（スピーカーだとハウリングします）">モニター（イヤホンで聞く）</button>
+    <label class="file">音声ファイルを開く<input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg"></label>
     <div class="status" id="status" role="status"></div>
     <div class="meter" id="meter" hidden aria-hidden="true"><div class="mtrack"><i id="mCover"></i><b id="mPeak"></b></div><span class="mclip" id="mClip">音割れ</span><div class="mscale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div></div>
   </section>
@@ -42,12 +43,6 @@
   </div>
   <div class="ov" id="ovw"><canvas id="ov" aria-label="全体マップ"></canvas></div>
   <div class="read" id="read"></div>
-
-  <div class="bright" role="group" aria-label="明るさ">
-    <button id="bAuto">明るさ自動</button>
-    <label class="rng">明るさ <input type="range" id="top" min="-100" max="0" step="1" value="-30"><output id="topO"></output></label>
-    <label class="rng">コントラスト <input type="range" id="range" min="20" max="120" step="1" value="70"><output id="rangeO"></output></label>
-  </div>
 
   <div class="bar">
     <button id="bPlay" class="big" disabled>▶ 再生</button>
@@ -71,43 +66,72 @@
     <button id="bSaveView" disabled>表示範囲の音声</button>
     <button id="bSaveSel" disabled>選択範囲の音声</button>
     <button id="bSave" disabled>全体の音声</button>
-    <label class="chk"><input type="checkbox" id="volSave"> 保存する音声にも再生音量を反映</label>
+    <span class="note" id="fmtNote"></span>
   </div>
 
-  <div class="panel">
-    <div class="row">
-      <span class="lab">周波数</span>
-      <div class="presets" id="presets"></div>
-      <button id="bLog" aria-pressed="false">対数目盛</button>
-    </div>
-    <div class="row">
-      <label class="num">下限 <input type="number" id="fMin" inputmode="decimal"> Hz</label>
-      <label class="num">上限 <input type="number" id="fMax" inputmode="decimal"> Hz</label>
-      <button id="fApply">この範囲で見る</button>
-    </div>
-    <div class="row">
-      <label class="sel">細かさ（FFT）
-        <select id="fft">
-          <option value="1024">1024（時間重視）</option><option value="2048">2048</option><option value="4096" selected>4096（標準）</option><option value="8192">8192（周波数重視）</option>
-        </select>
-      </label>
-      <span class="note" id="res"></span>
-    </div>
+  <div class="freq row">
+    <span class="lab">周波数</span>
+    <div class="presets" id="presets"></div>
   </div>
+
+  <details class="adv" id="adv">
+    <summary>詳細設定</summary>
+    <div class="panel">
+      <div class="row">
+        <span class="lab">明るさ</span>
+        <label class="chk"><input type="checkbox" id="autoB" checked> 自動で調整（2秒ごと）</label>
+        <button id="bAuto">今すぐ自動調整</button>
+      </div>
+      <div class="row">
+        <label class="rng">明るさ <input type="range" id="top" min="-100" max="0" step="1" value="-30"><output id="topO"></output></label>
+        <label class="rng">コントラスト <input type="range" id="range" min="20" max="120" step="1" value="70"><output id="rangeO"></output></label>
+      </div>
+      <p class="note">スライダーを動かすと自動調整は止まります。録音直後・読み込み直後の明るさもここで決まります。</p>
+      <div class="row">
+        <span class="lab">周波数</span>
+        <button id="bLog" aria-pressed="false">対数目盛</button>
+        <label class="num">下限 <input type="number" id="fMin" inputmode="decimal"> Hz</label>
+        <label class="num">上限 <input type="number" id="fMax" inputmode="decimal"> Hz</label>
+        <button id="fApply">この範囲で見る</button>
+      </div>
+      <div class="row">
+        <label class="sel">細かさ（FFT）
+          <select id="fft">
+            <option value="1024">1024（時間重視）</option><option value="2048">2048</option><option value="4096" selected>4096（標準）</option><option value="8192">8192（周波数重視）</option>
+          </select>
+        </label>
+        <span class="note" id="res"></span>
+      </div>
+      <div class="row">
+        <span class="lab">保存</span>
+        <label class="sel">音声の形式
+          <select id="afmt">
+            <option value="mp3-128" selected>MP3 128kbps</option><option value="mp3-192">MP3 192kbps</option><option value="wav">WAV（無圧縮）</option>
+          </select>
+        </label>
+        <label class="sel">画像の形式
+          <select id="ifmt">
+            <option value="jpg" selected>JPEG</option><option value="png">PNG</option>
+          </select>
+        </label>
+        <label class="chk"><input type="checkbox" id="volSave"> 保存する音声にも再生音量を反映</label>
+      </div>
+    </div>
+  </details>
 
   <details class="more">
-    <summary>ファイルの読み込み・使い方</summary>
-    <div class="bar">
-      <label class="file">音声ファイルを開く<input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg"></label>
-    </div>
+    <summary>使い方</summary>
     <ul class="help">
       <li>スマホ：2本指を横に広げると時間、縦に広げると周波数を拡大、1本指で移動、ダブルタップで全体に戻ります。</li>
       <li>パソコン：ホイールで時間方向に拡大、Shift＋ホイールで周波数方向に拡大、ドラッグで移動。</li>
       <li>「囲んで拡大」：見たい部分を四角くなぞると、そこだけが画面いっぱいになります。</li>
       <li>タップした位置から再生します。再生中は縦線が動きます。範囲を選択しているときは、その範囲だけを再生します。</li>
-      <li>「範囲選択」：グラフを横になぞると時間の範囲を選べます。「選択範囲の音声」でその部分だけを WAV で保存できます。</li>
-      <li>「声紋を画像で保存」：今見えている声紋と、タップした点の数値・表示範囲・録音日時を1枚の PNG 画像にして保存します。</li>
+      <li>「範囲選択」：グラフを横になぞると時間の範囲を選べます。「選択範囲の音声」でその部分だけを保存できます（MP3 128kbps。形式は詳細設定で変えられます）。</li>
+      <li>「声紋を画像で保存」：今見えている声紋と、タップした点の数値・表示範囲・録音日時を1枚の JPEG 画像にして保存します（PNG は詳細設定で選べます）。</li>
+      <li>パソコン：音声ファイルを画面にドラッグ＆ドロップすると開けます。</li>
+      <li>明るさは2秒ごとに自動で調整されます。止めたいときや手で合わせたいときは「詳細設定」で。</li>
       <li>音はこの端末の中だけで処理され、どこにも送信されません。</li>
+      <li>MP3 への変換には <a href="https://lame.sourceforge.io/">LAME</a> の JavaScript 版（lamejs、LGPL）を使っています。</li>
     </ul>
   </details>
 </div>
