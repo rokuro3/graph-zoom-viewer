@@ -217,6 +217,8 @@ function readItems() {
 
 // ---------------- recording ----------------
 let actx = null, stream = null, node = null, srcNode = null, monOn = false, wake = null;
+// monitor path: mic → volume → limiter (no harsh clipping) → on/off → earphones
+let mGain = null, mSw = null, monPeak = 0;
 // input diagnostics: level and clipping
 let lvPeak = 0, lvClip = 0, lvRecent = 0;
 const CLIP = 0.98;
@@ -274,9 +276,13 @@ async function micOn() {
     node.onaudioprocess = e => onSamples(new Float32Array(e.inputBuffer.getChannelData(0)));
   }
   srcNode.connect(node); node.connect(sink);
-  if (monOn) srcNode.connect(actx.destination);
+  mGain = actx.createGain(); mGain.gain.value = monGainVal();
+  const lim = actx.createDynamicsCompressor();
+  lim.threshold.value = -6; lim.knee.value = 3; lim.ratio.value = 20; lim.attack.value = 0.002; lim.release.value = 0.15;
+  mSw = actx.createGain(); mSw.gain.value = monOn ? 1 : 0;
+  srcNode.connect(mGain); mGain.connect(lim); lim.connect(mSw); mSw.connect(actx.destination);
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { wake = null; }
-  state = 'live'; tapT = null; playT = null; sel = null; selUI(); readout();
+  state = 'live'; tapT = null; playT = null; sel = null; selUI(); readout(); fmtNote();
   if (V.f1 > nyq()) V.f1 = nyq();
   $('meter').hidden = false; resetLevels();
   $('bMic').setAttribute('aria-pressed', true); $('bMic').textContent = 'マイク入力停止';
@@ -287,7 +293,7 @@ async function micOn() {
 function closeMic() {
   try { srcNode.disconnect(); node.disconnect(); } catch (e) {}
   try { stream.getTracks().forEach(t => t.stop()); } catch (e) {}
-  try { actx.close(); } catch (e) {} actx = null; srcNode = null; node = null;
+  try { actx.close(); } catch (e) {} actx = null; srcNode = null; node = null; mGain = null; mSw = null; monPeak = 0;
   try { wake && wake.release(); } catch (e) {}
   $('meter').hidden = true;
   $('bMic').setAttribute('aria-pressed', false); $('bMic').textContent = 'マイク入力開始'; $('bMic').disabled = false;
@@ -317,6 +323,8 @@ function loopLive() {
   const D = S.samples.length / S.sr, t = S.len / S.sr, win = Math.min(D, liveWin);
   V.t1 = Math.max(win, t); V.t0 = V.t1 - win;
   if (lvRecent > lvPeak) lvPeak = lvRecent;
+  monPeak = Math.max(lvRecent, monPeak * 0.995);
+  if (mGain && $('vol').value === 'auto') { const g = monGainVal(), c = mGain.gain.value; mGain.gain.setTargetAtTime(g, actx.currentTime, g < c ? 0.03 : 0.8); }
   const pct = Math.round(lvRecent * 100); drawMeter(lvRecent); lvRecent *= 0.9;
   const lv = '　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '');
   setStatus(state === 'rec' ? '<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒' + lv : '<b>マイク入力中</b>（まだ録音していません）' + lv);
@@ -344,7 +352,7 @@ async function analyse(samples, len, sr, meta) {
   fullTime(); clampV(); dirtyOv = true; tapT = null; readout();
   for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = false; selUI();
   if ($('autoB').checked) autoLevel();
-  setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）');
+  setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）'); fmtNote();
   resText(); draw();
 }
 function resText() { const N = +$('fft').value, sr = S ? S.sr : 48000; $('res').textContent = '周波数の細かさ 約' + (sr / N).toFixed(1) + ' Hz・時間の細かさ 約' + (N / 4 / sr * 1000).toFixed(0) + ' ms'; }
@@ -357,6 +365,11 @@ function gainVal() {
   if (!S || !S.len) return 1;
   if (S.peakLen !== S.len) { let pk = 0; for (let i = 0; i < S.len; i++) { const x = Math.abs(S.samples[i]); if (x > pk) pk = x; } S.peak = pk; S.peakLen = S.len; }
   return S.peak > 0 ? Math.max(1, Math.min(30, 0.9 / S.peak)) : 1;
+}
+// monitor volume: fixed % as chosen, or "auto" = follow the last few seconds so they reach about half of full scale
+function monGainVal() {
+  const v = $('vol').value; if (v !== 'auto') return +v;
+  return monPeak > 0.0005 ? Math.max(1, Math.min(30, 0.5 / monPeak)) : 30;
 }
 function startPlay() {
   if (!S || !S.len) return;
@@ -482,8 +495,8 @@ $('bRec').onclick = () => state === 'rec' ? stopRec() : (state === 'idle' || sta
 $('bMic').onclick = () => state === 'live' ? micOff() : state === 'idle' && micOn();
 $('bMon').onclick = () => {
   monOn = !monOn; $('bMon').setAttribute('aria-pressed', monOn);
-  if (actx && srcNode) { try { monOn ? srcNode.connect(actx.destination) : srcNode.disconnect(actx.destination); } catch (e) {} }
-  if (monOn && !isLive()) setStatus('モニター：マイクに入った音をイヤホンに流します。マイク入力中と録音中に聞こえます。ハウリングを防ぐためイヤホンを使ってください。');
+  if (mSw) mSw.gain.setTargetAtTime(monOn ? 1 : 0, actx.currentTime, 0.02);
+  if (monOn && !isLive()) setStatus('モニター：マイクに入った音をイヤホンに流します。マイク入力中と録音中に聞こえます。音量は「音量（再生・モニター）」で変えられます（自動は小さい音を持ち上げます）。ハウリングを防ぐためイヤホンを使ってください。');
 };
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
 function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
@@ -517,7 +530,7 @@ $('autoB').onchange = () => { save(); if ($('autoB').checked) autoLevel(); };
 setInterval(() => { if ($('autoB').checked && !gesturing && state !== 'proc') autoLevel(); }, 2000);
 $('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name }); };
 $('dur').onchange = save;
-$('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); };
+$('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); if (mGain) mGain.gain.setTargetAtTime(monGainVal(), actx.currentTime, 0.05); };
 $('volSave').onchange = save;
 // ---------------- saving ----------------
 const p2 = x => String(x).padStart(2, '0');
@@ -584,8 +597,11 @@ async function saveAudio(t0, t1, whole) {
 $('bSave').onclick = () => saveAudio(0, dur(), true);
 $('bSaveView').onclick = () => saveAudio(Math.max(0, V.t0), Math.min(dur(), V.t1));
 $('bSaveSel').onclick = () => sel && saveAudio(sel.a, sel.b);
+const kHz = sr => +(sr / 1000).toFixed(sr % 1000 ? 1 : 0) + 'kHz';
 function fmtNote() {
-  const a = { 'mp3-128': 'MP3 128kbps', 'mp3-192': 'MP3 192kbps', wav: 'WAV' }[$('afmt').value], i = $('ifmt').value === 'png' ? 'PNG' : 'JPEG';
+  const sr = S && S.sr ? S.sr : actx ? actx.sampleRate : 0, wl = 'WAV（無圧縮' + (sr ? '・' + kHz(sr) : '') + '）';
+  $('afmt').querySelector('option[value=wav]').textContent = wl;
+  const a = { 'mp3-128': 'MP3 128kbps', 'mp3-192': 'MP3 192kbps', wav: 'WAV' + (sr ? ' ' + kHz(sr) : '') }[$('afmt').value], i = $('ifmt').value === 'png' ? 'PNG' : 'JPEG';
   $('fmtNote').textContent = '音声は ' + a + '、画像は ' + i + ' で保存（詳細設定で変更）';
 }
 $('afmt').onchange = $('ifmt').onchange = () => { fmtNote(); save(); };
