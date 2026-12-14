@@ -306,7 +306,7 @@ function micOff() {
   S = keptS; keptS = null; hist = []; tapT = null;
   if (S) { fullTime(); clampV(); setStatus('マイク入力を停止しました。前回の録音を表示しています。'); }
   else { for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = true; setStatus('マイク入力を停止しました。'); }
-  dirtyOv = true; readout(); draw();
+  dirtyOv = true; readout(); fmtNote(); draw();
 }
 // start saving from now on (turns the mic on first if needed)
 async function startRec() {
@@ -598,8 +598,11 @@ $('bSave').onclick = () => saveAudio(0, dur(), true);
 $('bSaveView').onclick = () => saveAudio(Math.max(0, V.t0), Math.min(dur(), V.t1));
 $('bSaveSel').onclick = () => sel && saveAudio(sel.a, sel.b);
 const kHz = sr => +(sr / 1000).toFixed(sr % 1000 ? 1 : 0) + 'kHz';
+// the rate this phone records at, known before the mic is turned on (a silent context is opened and closed at once)
+let devSR = 0;
+try { const t = new (window.AudioContext || window.webkitAudioContext)(); devSR = t.sampleRate; t.close(); } catch (e) {}
 function fmtNote() {
-  const sr = S && S.sr ? S.sr : actx ? actx.sampleRate : 0, wl = 'WAV（無圧縮' + (sr ? '・' + kHz(sr) : '') + '）';
+  const sr = S && S.sr ? S.sr : actx ? actx.sampleRate : devSR, wl = 'WAV（無圧縮' + (sr ? '・' + kHz(sr) : '') + '）';
   $('afmt').querySelector('option[value=wav]').textContent = wl;
   const a = { 'mp3-128': 'MP3 128kbps', 'mp3-192': 'MP3 192kbps', wav: 'WAV' + (sr ? ' ' + kHz(sr) : '') }[$('afmt').value], i = $('ifmt').value === 'png' ? 'PNG' : 'JPEG';
   $('fmtNote').textContent = '音声は ' + a + '、画像は ' + i + ' で保存（詳細設定で変更）';
