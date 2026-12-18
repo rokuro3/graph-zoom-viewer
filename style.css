@@ -87,3 +87,25 @@ details.adv .panel{margin-top:4px}
 .rec .file{border-style:dashed}
 body.dropping::after{content:"ここにドロップすると音声ファイルを開きます";position:fixed;inset:12px;border:3px dashed var(--acc);border-radius:16px;background:rgba(10,92,255,.14);display:grid;place-items:center;font-size:22px;font-weight:700;color:var(--ink);z-index:50;pointer-events:none}
 ul.help a{color:var(--acc)}
+/* 保存のお知らせ：画面の下に出して、どこに入ったかを大きく見せる */
+.saved{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100% - 24px));z-index:40;display:grid;gap:4px;padding:14px 16px;border-radius:16px;background:var(--panel);border:2px solid var(--acc);box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.saved[hidden]{display:none}
+.savedT{font-size:18px}
+.savedName{font-size:13px;color:var(--mute);word-break:break-all}
+.savedWhere{font-size:16px;line-height:1.6}
+.savedWhere b{color:var(--acc)}
+.savedBtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+/* 保存した記録の一覧 */
+dialog.lib{width:min(640px,calc(100% - 20px));max-height:calc(100dvh - 40px);padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink)}
+dialog.lib::backdrop{background:rgba(0,0,0,.55)}
+.libHead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:18px}
+.libEmpty{color:var(--mute)}
+.libEmpty[hidden],.libImg[hidden]{display:none}
+.libList{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.libList li{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel)}
+.libList .info{flex:1 1 220px;display:grid;font-variant-numeric:tabular-nums}
+.libList .nm{font-weight:700;word-break:break-all}
+.libList .sub{font-size:13px;color:var(--mute)}
+.libList button{min-height:40px;padding:0 12px;font-size:14px}
+.libImg{display:block;width:100%;border-radius:10px;margin:8px 0}
+.libFoot{margin-top:8px}

@@ -26,7 +26,8 @@
       </select>
     </label>
     <button id="bMon" aria-pressed="false" title="マイクに入った音をイヤホンで聞く（スピーカーだとハウリングします）">モニター（イヤホンで聞く）</button>
-    <label class="file">音声ファイルを開く<input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg"></label>
+    <button id="bOpen" class="file" title="このアプリで保存した記録の一覧から開きます。端末の他の場所からも開けます">音声ファイルを開く</button>
+    <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg" hidden>
     <div class="status" id="status" role="status"></div>
     <div class="meter" id="meter" hidden aria-hidden="true"><div class="mtrack"><i id="mCover"></i><b id="mPeak"></b></div><span class="mclip" id="mClip">音割れ</span><div class="mscale"><span>0</span><span>25</span><span>50</span><span>75</span><span>100%</span></div></div>
   </section>
@@ -66,8 +67,25 @@
     <button id="bSaveView" disabled>表示範囲の音声</button>
     <button id="bSaveSel" disabled>選択範囲の音声</button>
     <button id="bSave" disabled>全体の音声</button>
+    <button id="bLib">保存した記録</button>
     <span class="note" id="fmtNote"></span>
   </div>
+
+  <div class="saved" id="saved" hidden role="status" aria-live="polite">
+    <b class="savedT">保存しました</b>
+    <span class="savedName" id="savedName"></span>
+    <span class="savedWhere" id="savedWhere"></span>
+    <div class="savedBtns"><button id="savedLib">保存した記録を見る</button><button id="savedClose">閉じる</button></div>
+  </div>
+
+  <dialog class="lib" id="lib" aria-label="保存した記録">
+    <div class="libHead"><b>保存した記録</b><button id="libClose">閉じる</button></div>
+    <p class="note">このアプリで保存した音声と画像です（新しい順）。音声は「開く」で声紋を表示します。</p>
+    <p class="libEmpty" id="libEmpty" hidden>まだありません。保存するとここに入ります。</p>
+    <ul class="libList" id="libList"></ul>
+    <img class="libImg" id="libImg" alt="保存した声紋の画像" hidden>
+    <div class="libFoot"><button id="libOther">端末の他の場所から開く</button></div>
+  </dialog>
 
   <div class="freq row">
     <span class="lab">周波数</span>
@@ -128,6 +146,7 @@
       <li>タップした位置から再生します。再生中は縦線が動きます。範囲を選択しているときは、その範囲だけを再生します。</li>
       <li>「範囲選択」：グラフを横になぞると時間の範囲を選べます。「選択範囲の音声」でその部分だけを保存できます（MP3 128kbps。形式は詳細設定で変えられます）。</li>
       <li>「声紋を画像で保存」：今見えている声紋と、タップした点の数値・表示範囲・録音日時を1枚の JPEG 画像にして保存します（PNG は詳細設定で選べます）。</li>
+      <li>保存すると、保存された場所が画面の下に表示されます。保存したものは「保存した記録」（「音声ファイルを開く」からも）にも入り、そこから開けます。端末の他の場所にある音声は、その一覧の「端末の他の場所から開く」から開けます。</li>
       <li>パソコン：音声ファイルを画面にドラッグ＆ドロップすると開けます。</li>
       <li>明るさは2秒ごとに自動で調整されます。止めたいときや手で合わせたいときは「詳細設定」で。</li>
       <li>音はこの端末の中だけで処理され、どこにも送信されません。</li>

@@ -233,7 +233,7 @@ function drawMeter(v) {
   $('mClip').classList.toggle('on', lvClip > 0);
 }
 function setStatus(html) { $('status').innerHTML = html; }
-const LOCKED = ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file'];
+const LOCKED = ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file', 'bOpen'];
 const LIVE_SECS = 60;   // rolling buffer while the mic is on but not recording
 let keptS = null;       // the last recording, shown again when the mic is turned off without recording
 function onSamples(buf) {
@@ -536,7 +536,10 @@ $('volSave').onchange = save;
 const p2 = x => String(x).padStart(2, '0');
 const stamp = d => `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}`;
 const when = d => `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
-const base = () => 'voice-' + stamp(S.at) + (S.name ? '-' + S.name.replace(/[\\/:*?"<>|\s]+/g, '_') : '');
+// file names start with the app name and the recording time, so they are easy to find in the Downloads folder
+const PREFIX = '声紋ビューア_';
+const clean = s => s.replace(/[\\/:*?"<>|\s]+/g, '_');
+const base = () => S.name && S.name.startsWith(PREFIX) ? clean(S.name) : PREFIX + stamp(S.at) + (S.name ? '_' + clean(S.name) : '');
 const sec = t => t.toFixed(2);
 function selUI() {
   $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
@@ -552,11 +555,106 @@ function wavBlob(t0, t1) {
   for (let i = 0; i < n; i++) { const s = Math.max(-1, Math.min(1, S.samples[i0 + i] * gk)); v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true); }
   return new Blob([b], { type: 'audio/wav' });
 }
-function download(blob, name) {
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  setStatus('保存しました：' + name.replace(/[<>&]/g, ''));
+// never reuse a name: the same name makes Safari ask "download again?"
+const usedNames = new Set();
+function uniqueName(name) {
+  const m = name.match(/^(.*?)(\.[^.]+)?$/), stem = m[1], ext = m[2] || '';
+  let n = name, i = 2;
+  while (usedNames.has(n)) n = stem + '_' + i++ + ext;
+  usedNames.add(n); return n;
 }
+function download(blob, name, again) {
+  if (!again) name = uniqueName(name);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  setStatus('保存しました：' + name.replace(/[<>&]/g, ''));
+  showSaved(name);
+  if (!again) libAdd({ name, kind: blob.type.startsWith('image') ? 'image' : 'audio', type: blob.type, blob, at: Date.now() });
+}
+
+// ---------------- where the file went ----------------
+const UA = navigator.userAgent;
+const isIOS = /iPad|iPhone|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
+const isAndroid = /Android/.test(UA);
+function whereText() {
+  const files = '<b>「ファイル」</b>アプリ（青いフォルダの絵）を開いて、下の「ブラウズ」→ ';
+  if (isIOS && /CriOS/.test(UA)) return files + '「このiPhone内」→<b>「Chrome」</b>に入っています。';
+  if (isIOS && /FxiOS/.test(UA)) return files + '「このiPhone内」→<b>「Firefox」</b>に入っています。';
+  if (isIOS) return files + '「iCloud Drive」→<b>「ダウンロード」</b>に入っています（見つからないときは「このiPhone内」→「ダウンロード」）。';
+  if (isAndroid) return '<b>「ファイル」</b>（または「Files」）アプリの<b>「ダウンロード」</b>に入っています。';
+  return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
+}
+let savedTimer = 0;
+function showSaved(name) {
+  $('savedName').textContent = name;
+  $('savedWhere').innerHTML = whereText() + '<br>このアプリの「保存した記録」からも開けます。';
+  $('saved').hidden = false;
+  clearTimeout(savedTimer); savedTimer = setTimeout(() => $('saved').hidden = true, 30000);
+}
+$('savedClose').onclick = () => { $('saved').hidden = true; };
+$('savedLib').onclick = () => { $('saved').hidden = true; openLib(); };
+
+// ---------------- saved records (kept inside the app, IndexedDB) ----------------
+const LIB_MAX = 60;   // the oldest are forgotten beyond this (the files in Downloads stay)
+let dbP = null, libCount = 0;
+function idb() {
+  return dbP = dbP || new Promise((res, rej) => {
+    const r = indexedDB.open('voiceprint-lib', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'id', autoIncrement: true });
+    r.onsuccess = () => res(r.result); r.onerror = () => { dbP = null; rej(r.error); };
+  });
+}
+function store(mode, fn) {
+  return idb().then(db => new Promise((res, rej) => {
+    const t = db.transaction('items', mode), st = t.objectStore('items'); let out;
+    const r = fn(st); if (r) r.onsuccess = () => out = r.result;
+    t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  }));
+}
+const libAll = () => store('readonly', st => st.getAll()).then(a => (a || []).sort((x, y) => y.id - x.id));
+async function libAdd(item) {
+  try {
+    await store('readwrite', st => st.add(item));
+    const all = await libAll();
+    for (const old of all.slice(LIB_MAX)) await store('readwrite', st => st.delete(old.id));
+    libCount = Math.min(all.length, LIB_MAX);
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  } catch (e) { /* private mode etc.: the download itself still worked */ }
+}
+libAll().then(a => { libCount = a.length; a.forEach(i => usedNames.add(i.name)); }).catch(() => {});
+
+const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+let libUrl = null;
+async function openLib() {
+  $('libImg').hidden = true; if (libUrl) { URL.revokeObjectURL(libUrl); libUrl = null; }
+  let items = [];
+  try { items = await libAll(); } catch (e) {}
+  libCount = items.length;
+  const ul = $('libList'); ul.textContent = '';
+  $('libEmpty').hidden = items.length > 0;
+  for (const it of items) {
+    const li = document.createElement('li'), info = document.createElement('div'), nm = document.createElement('span'), sub = document.createElement('span');
+    info.className = 'info'; nm.className = 'nm'; sub.className = 'sub';
+    nm.textContent = (it.kind === 'image' ? '🖼 ' : '🎵 ') + it.name;
+    sub.textContent = '保存 ' + when(new Date(it.at)) + '・' + kb(it.blob.size);
+    info.append(nm, sub); li.append(info);
+    const bt = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; li.append(b); return b; };
+    if (it.kind === 'audio') bt('開く', () => { $('lib').close(); loadFile(new File([it.blob], it.name, { type: it.type, lastModified: it.at })); });
+    else bt('見る', () => { if (libUrl) URL.revokeObjectURL(libUrl); libUrl = URL.createObjectURL(it.blob); $('libImg').src = libUrl; $('libImg').hidden = false; $('libImg').scrollIntoView({ block: 'nearest' }); });
+    bt('もう一度保存', () => { download(it.blob, it.name, true); });
+    bt('削除', async () => { if (!confirm('「' + it.name + '」をこの一覧から消しますか？\n（ダウンロードに保存したファイルは消えません）')) return; try { await store('readwrite', st => st.delete(it.id)); } catch (e) {} openLib(); });
+    ul.append(li);
+  }
+  if (!$('lib').open) { try { $('lib').showModal(); } catch (e) { $('lib').setAttribute('open', ''); } }
+}
+$('libClose').onclick = () => $('lib').close();
+$('lib').addEventListener('close', () => { $('libImg').hidden = true; });
+$('lib').addEventListener('click', e => { if (e.target === $('lib')) $('lib').close(); });   // tap outside to close
+$('bLib').onclick = openLib;
+// opening a file: show the app's own list first; with nothing saved yet, go straight to the phone's picker
+// (decided without waiting, because iPhone only opens the picker straight from a tap)
+$('bOpen').onclick = () => { if (libCount > 0) openLib(); else $('file').click(); };
+$('libOther').onclick = () => { $('lib').close(); $('file').click(); };
 // MP3 encoder (vendor/lamejs.iife.js) is loaded only the first time an MP3 is saved
 let lameP = null;
 function loadLame() {
