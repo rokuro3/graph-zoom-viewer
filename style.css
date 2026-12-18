@@ -94,6 +94,7 @@ ul.help a{color:var(--acc)}
 .savedName{font-size:13px;color:var(--mute);word-break:break-all}
 .savedWhere{font-size:16px;line-height:1.6}
 .savedWhere b{color:var(--ink)}
+.confirm{display:block;margin:2px 0 6px;padding:8px 10px;border-radius:10px;background:rgba(242,194,27,.22);font-size:15px}
 .steps{margin:4px 0 6px;padding-left:1.4em}
 .steps li{margin:2px 0}
 .savedBtns .go{background:var(--acc);border-color:var(--acc);color:#fff}

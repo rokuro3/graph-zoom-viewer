@@ -577,21 +577,22 @@ const UA = navigator.userAgent;
 const isIOS = /iPad|iPhone|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 const isAndroid = /Android/.test(UA);
 // step by step from the home screen, so nobody mistakes 「ファイル」 for a button inside this page
-const steps = a => '<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
+// the browser may ask before it really saves; until it is answered, nothing is in the folder
+const confirmNote = what => '<span class="confirm">⚠ ' + what + (what.endsWith('が') ? '' : 'と') + '出たら、<b>「ダウンロード」</b>（または「保存」）を押してください。押さないと保存されません。</span>';
+const steps = a =>'<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
 function whereText() {
   const home = 'このページを離れて、<b>ホーム画面</b>に戻ります', app = 'ホーム画面にある、<b>青いフォルダの絵の「ファイル」アプリ</b>を開きます';
   if (isIOS && /CriOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります']);
   if (isIOS && /FxiOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります']);
-  if (isIOS) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
-  if (isAndroid) return '見つけ方：' + steps([home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']);
+  if (isIOS) return confirmNote('「ダウンロードしますか？」') + '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
+  if (isAndroid) return confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が') + '見つけ方：' + steps([home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']);
   return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
 }
 // unofficial shortcuts into the phone's own file app (Files on iPhone, the Downloads list on Android)
 function filesLink() {
   if (isIOS && !/CriOS|FxiOS/.test(UA)) return 'shareddocuments:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Downloads';
   if (isIOS) return 'shareddocuments://';
-  if (isAndroid) return 'intent:#Intent;action=android.intent.action.VIEW_DOWNLOADS;end';
-  return '';
+  return '';   // Android: tried the Downloads intent, it did not open on a real phone, so no button
 }
 $('savedFiles').onclick = () => { const u = filesLink(); if (u) location.href = u; };
 let savedTimer = 0;
