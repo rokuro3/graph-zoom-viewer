@@ -576,18 +576,29 @@ function download(blob, name, again) {
 const UA = navigator.userAgent;
 const isIOS = /iPad|iPhone|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1);
 const isAndroid = /Android/.test(UA);
+// step by step from the home screen, so nobody mistakes 「ファイル」 for a button inside this page
+const steps = a => '<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
 function whereText() {
-  const files = '<b>「ファイル」</b>アプリ（青いフォルダの絵）を開いて、下の「ブラウズ」→ ';
-  if (isIOS && /CriOS/.test(UA)) return files + '「このiPhone内」→<b>「Chrome」</b>に入っています。';
-  if (isIOS && /FxiOS/.test(UA)) return files + '「このiPhone内」→<b>「Firefox」</b>に入っています。';
-  if (isIOS) return files + '「iCloud Drive」→<b>「ダウンロード」</b>に入っています（見つからないときは「このiPhone内」→「ダウンロード」）。';
-  if (isAndroid) return '<b>「ファイル」</b>（または「Files」）アプリの<b>「ダウンロード」</b>に入っています。';
+  const home = 'このページを離れて、<b>ホーム画面</b>に戻ります', app = 'ホーム画面にある、<b>青いフォルダの絵の「ファイル」アプリ</b>を開きます';
+  if (isIOS && /CriOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります']);
+  if (isIOS && /FxiOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります']);
+  if (isIOS) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
+  if (isAndroid) return '見つけ方：' + steps([home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']);
   return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
 }
+// unofficial shortcuts into the phone's own file app (Files on iPhone, the Downloads list on Android)
+function filesLink() {
+  if (isIOS && !/CriOS|FxiOS/.test(UA)) return 'shareddocuments:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Downloads';
+  if (isIOS) return 'shareddocuments://';
+  if (isAndroid) return 'intent:#Intent;action=android.intent.action.VIEW_DOWNLOADS;end';
+  return '';
+}
+$('savedFiles').onclick = () => { const u = filesLink(); if (u) location.href = u; };
 let savedTimer = 0;
 function showSaved(name) {
   $('savedName').textContent = name;
-  $('savedWhere').innerHTML = whereText() + '<br>このアプリの「保存した記録」からも開けます。';
+  $('savedWhere').innerHTML = whereText() + 'このアプリの「保存した記録」からも開けます。';
+  $('savedFiles').hidden = !filesLink();
   $('saved').hidden = false;
   clearTimeout(savedTimer); savedTimer = setTimeout(() => $('saved').hidden = true, 30000);
 }

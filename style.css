@@ -93,7 +93,11 @@ ul.help a{color:var(--acc)}
 .savedT{font-size:18px}
 .savedName{font-size:13px;color:var(--mute);word-break:break-all}
 .savedWhere{font-size:16px;line-height:1.6}
-.savedWhere b{color:var(--acc)}
+.savedWhere b{color:var(--ink)}
+.steps{margin:4px 0 6px;padding-left:1.4em}
+.steps li{margin:2px 0}
+.savedBtns .go{background:var(--acc);border-color:var(--acc);color:#fff}
+.savedBtns [hidden]{display:none}
 .savedBtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 /* 保存した記録の一覧 */
 dialog.lib{width:min(640px,calc(100% - 20px));max-height:calc(100dvh - 40px);padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--bg);color:var(--ink)}
