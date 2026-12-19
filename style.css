@@ -116,5 +116,5 @@ dialog.lib::backdrop{background:rgba(0,0,0,.55)}
 .libImg{display:block;width:100%;border-radius:10px;margin:8px 0}
 .libFoot{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px}
 /* feedback by mail */
-.fb{display:grid;gap:6px;margin:14px 0 4px}
+.fb{display:grid;gap:6px;margin:16px 0 4px;padding-top:16px;border-top:1px solid var(--line)}
 .fb button{justify-self:start}
