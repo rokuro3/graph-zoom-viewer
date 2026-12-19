@@ -568,7 +568,7 @@ function download(blob, name, again) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   setStatus('保存しました：' + name.replace(/[<>&]/g, ''));
-  showSaved(name);
+  showSaved(name, !blob.type.startsWith('image'));
   if (!again) libAdd({ name, kind: blob.type.startsWith('image') ? 'image' : 'audio', type: blob.type, blob, at: Date.now() });
 }
 
@@ -580,26 +580,26 @@ const isAndroid = /Android/.test(UA);
 // the browser may ask before it really saves; until it is answered, nothing is in the folder
 const confirmNote = what => '<span class="confirm">⚠ ' + what + (what.endsWith('が') ? '' : 'と') + '出たら、<b>「ダウンロード」</b>（または「保存」）を押してください。押さないと保存されません。</span>';
 const steps = a =>'<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
-function whereText() {
+// first choice for audio: the phone's own file picker (the same as 「端末の他の場所から開く」), which works on iPhone and Android alike
+// and shows the Downloads folder; second choice: from the home screen into the phone's file app
+function whereText(audio) {
   const home = 'このページを離れて、<b>ホーム画面</b>に戻ります', app = 'ホーム画面にある、<b>青いフォルダの絵の「ファイル」アプリ</b>を開きます';
-  if (isIOS && /CriOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります']);
-  if (isIOS && /FxiOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります']);
-  if (isIOS) return confirmNote('「ダウンロードしますか？」や「ダウンロード」ボタンが') + '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
-  if (isAndroid) return confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が') + '見つけ方：' + steps([home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']);
-  return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
+  let note = '', path;
+  if (isIOS && /CriOS/.test(UA)) path = [home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります'];
+  else if (isIOS && /FxiOS/.test(UA)) path = [home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります'];
+  else if (isIOS) { note = confirmNote('「ダウンロードしますか？」や「ダウンロード」ボタンが'); path = [home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']; }
+  else if (isAndroid) { note = confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が'); path = [home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']; }
+  else return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
+  if (!audio) return note + '見つけ方：' + steps(path);
+  return note + '見つけ方：下の<b>「端末の他の場所から開く」</b>を押すと、スマホのファイルを選ぶ画面が開きます。保存した音声はそこの「ダウンロード」などから選べます。'
+    + '<br>または：' + steps(path);
 }
-// unofficial shortcuts into the phone's own file app (Files on iPhone, the Downloads list on Android)
-function filesLink() {
-  if (isIOS && !/CriOS|FxiOS/.test(UA)) return 'shareddocuments:///private/var/mobile/Library/Mobile%20Documents/com~apple~CloudDocs/Downloads';
-  if (isIOS) return 'shareddocuments://';
-  return '';   // Android: tried the Downloads intent, it did not open on a real phone, so no button
-}
-$('savedFiles').onclick = () => { const u = filesLink(); if (u) location.href = u; };
+$('savedPick').onclick = () => { $('saved').hidden = true; $('file').click(); };   // straight from the tap, as iPhone requires
 let savedTimer = 0;
-function showSaved(name) {
+function showSaved(name, audio) {
   $('savedName').textContent = name;
-  $('savedWhere').innerHTML = whereText() + 'このアプリの「保存した記録」からも開けます。';
-  $('savedFiles').hidden = !filesLink();
+  $('savedWhere').innerHTML = whereText(audio) + 'このアプリの「保存した記録」からも開けます。';
+  $('savedPick').hidden = !audio || !(isIOS || isAndroid);
   $('saved').hidden = false;
   clearTimeout(savedTimer); savedTimer = setTimeout(() => $('saved').hidden = true, 30000);
 }
