@@ -675,15 +675,6 @@ async function openLib() {
     if (it.kind === 'audio') bt('開く', () => { $('lib').close(); loadFile(new File([it.blob], it.name, { type: it.type, lastModified: it.at })); });
     else bt('見る', () => { if (libUrl) URL.revokeObjectURL(libUrl); libUrl = URL.createObjectURL(it.blob); $('libImg').src = libUrl; $('libImg').hidden = false; $('libImg').scrollIntoView({ block: 'nearest' }); });
     bt('もう一度保存', () => { download(it.blob, it.name, true); });
-    bt('名前を変える', async () => {
-      const m = it.name.match(/^(.*?)(\.[^.]+)?$/), ext = m[2] || '';
-      const v = prompt('新しい名前（この一覧と、これから保存・共有するファイルの名前が変わります）', m[1]);
-      if (v === null) return;
-      const nn = clean(v.trim()); if (!nn) return;
-      it.name = uniqueName(nn + ext);
-      try { await store('readwrite', st => st.put(it)); } catch (e) {}
-      openLib();
-    });
     if (canShareFile(libFile(it))) bt('共有', () => shareItem(it));
     bt('削除', async () => { if (!confirm('「' + it.name + '」をこの一覧から消しますか？\n（ダウンロードに保存したファイルは消えません）')) return; try { await store('readwrite', st => st.delete(it.id)); } catch (e) {} openLib(); });
     ul.append(li);
