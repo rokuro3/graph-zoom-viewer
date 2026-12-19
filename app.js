@@ -806,4 +806,35 @@ try { const s = JSON.parse(localStorage.getItem('voiceprint-settings') || 'null'
 
 const ro = new ResizeObserver(() => { dirtyOv = true; req(); }); ro.observe($('chart')); ro.observe($('ovw'));
 buildLut(); resText(); fmtNote(); V.t1 = +$('dur').value; draw();
+
+// ---------------- feedback by mail ----------------
+// a fixed subject (so the replies can be gathered by a Gmail filter) and a fixed set of headings
+const FEEDBACK_TO = 'nakagawa.naohiro.ss@alumni.tsukuba.ac.jp';
+const FEEDBACK_SUBJECT = '【声紋ビューア】意見・不具合';
+function deviceText() {
+  const os = isIOS ? 'iPhone / iPad' : isAndroid ? 'Android' : 'パソコン';
+  const br = /CriOS|Chrome/.test(UA) && !/Edg/.test(UA) ? 'Chrome' : /FxiOS|Firefox/.test(UA) ? 'Firefox' : /Edg/.test(UA) ? 'Edge' : /Safari/.test(UA) ? 'Safari' : 'その他';
+  return os + '・' + br;
+}
+$('bFeedback').onclick = () => {
+  const body = [
+    '■ 種類（どれかを残してください）：不具合 ／ 使いにくい ／ こうしてほしい ／ その他',
+    '',
+    '■ どの画面・ボタンで：',
+    '',
+    '■ 何をしたら：',
+    '',
+    '■ どうなった（または、どうしてほしい）：',
+    '',
+    '■ 写真：あればこのメールに付けてください（画面の写真や保存した声紋の画像）',
+    '',
+    '■ お名前：',
+    '',
+    '---- ここから下は自動で入ります。消さないでください ----',
+    '使っている端末：' + deviceText(),
+    '送った日時：' + new Date().toLocaleString('ja-JP'),
+    'ブラウザの情報：' + UA,
+  ].join('\n');
+  location.href = 'mailto:' + FEEDBACK_TO + '?subject=' + encodeURIComponent(FEEDBACK_SUBJECT) + '&body=' + encodeURIComponent(body);
+};
 }
