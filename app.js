@@ -581,8 +581,8 @@ const isIOS = /iPad|iPhone|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.
 const isAndroid = /Android/.test(UA);
 // step by step from the home screen, so nobody mistakes 「ファイル」 for a button inside this page
 // the browser may ask before it really saves; until it is answered, nothing is in the folder
-// most phones save at once without asking; only some ask first, so the note is written for the case where something does appear
-const confirmNote = what => '<span class="confirm">何も出なければ、もう保存されています。' + what + (what.endsWith('が') ? '' : 'と') + '出た場合だけ、<b>「ダウンロード」</b>（または「保存」）を押してください。</span>';
+// browsers differ: some save at once, some show a notice, some ask first. Only the last needs a tap
+const confirmNote = () => '<span class="confirm"><b>「ダウンロード」</b>（または「保存」）のボタンが出たときだけ、押してください。</span>';
 const steps = a =>'<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
 // first choice for audio: the phone's own file picker (the same as 「端末の他の場所から開く」), which works on iPhone and Android alike
 // and shows the Downloads folder; second choice: from the home screen into the phone's file app
@@ -591,8 +591,8 @@ function whereText(audio) {
   let note = '', path;
   if (isIOS && /CriOS/.test(UA)) path = [home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります'];
   else if (isIOS && /FxiOS/.test(UA)) path = [home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります'];
-  else if (isIOS) { note = confirmNote('「ダウンロードしますか？」や「ダウンロード」ボタンが'); path = [home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']; }
-  else if (isAndroid) { note = confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が'); path = [home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']; }
+  else if (isIOS) { note = confirmNote(); path = [home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']; }
+  else if (isAndroid) { note = confirmNote(); path = [home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']; }
   else return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
   const what = audio ? '音声' : '画像', ask = isIOS && !audio ? '（「写真」と「ファイル」を聞かれたら<b>「ファイル」</b>）' : '';
   return note + '見つけ方：下の<b>「端末の他の場所から開く」</b>を押すと、スマホのファイルを選ぶ画面が開きます' + ask + '。保存した' + what + 'はそこの「ダウンロード」などから選べます。'
