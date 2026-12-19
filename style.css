@@ -105,7 +105,7 @@ dialog.lib{width:min(640px,calc(100% - 20px));max-height:calc(100dvh - 40px);pad
 dialog.lib::backdrop{background:rgba(0,0,0,.55)}
 .libHead{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:18px}
 .libEmpty{color:var(--mute)}
-.libEmpty[hidden],.libImg[hidden]{display:none}
+.libEmpty[hidden],.libImg[hidden],#libShareNote[hidden]{display:none}
 .libList{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
 .libList li{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel)}
 .libList .info{flex:1 1 220px;display:grid;font-variant-numeric:tabular-nums}

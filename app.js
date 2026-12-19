@@ -636,6 +636,20 @@ async function libAdd(item) {
 libAll().then(a => { libCount = a.length; a.forEach(i => usedNames.add(i.name)); }).catch(() => {});
 
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// share a saved record as the file itself (mail, Google Drive, LINE, AirDrop, Quick Share …), e.g. to move it to a PC.
+// The browser's own ⋮ menu → 共有 only sends the page's address, so the list needs its own button.
+// iPhone accepts navigator.share only straight from the tap, so the file is made without waiting first.
+const libFile = it => new File([it.blob], it.name, { type: it.type || it.blob.type, lastModified: it.at });
+function canShareFile(f) { try { return !!(navigator.share && navigator.canShare && navigator.canShare({ files: [f] })); } catch (e) { return false; } }
+const shareOK = canShareFile(new File([''], 'a.mp3', { type: 'audio/mpeg' }));
+async function shareItem(it) {
+  try { await navigator.share({ files: [libFile(it)] }); }
+  catch (e) {
+    if (e.name === 'AbortError' || e.name === 'InvalidStateError') return;   // closed the share screen / already open
+    $('lib').close(); download(it.blob, it.name, true);   // could not share: put it in Downloads instead, and say where
+    setStatus('共有できなかったので、ダウンロードに保存しました：' + it.name.replace(/[<>&]/g, ''));
+  }
+}
 let libUrl = null;
 async function openLib() {
   $('libImg').hidden = true; if (libUrl) { URL.revokeObjectURL(libUrl); libUrl = null; }
@@ -644,6 +658,7 @@ async function openLib() {
   libCount = items.length;
   const ul = $('libList'); ul.textContent = '';
   $('libEmpty').hidden = items.length > 0;
+  $('libShareNote').hidden = !shareOK || !items.length;
   for (const it of items) {
     const li = document.createElement('li'), info = document.createElement('div'), nm = document.createElement('span'), sub = document.createElement('span');
     info.className = 'info'; nm.className = 'nm'; sub.className = 'sub';
@@ -654,6 +669,7 @@ async function openLib() {
     if (it.kind === 'audio') bt('開く', () => { $('lib').close(); loadFile(new File([it.blob], it.name, { type: it.type, lastModified: it.at })); });
     else bt('見る', () => { if (libUrl) URL.revokeObjectURL(libUrl); libUrl = URL.createObjectURL(it.blob); $('libImg').src = libUrl; $('libImg').hidden = false; $('libImg').scrollIntoView({ block: 'nearest' }); });
     bt('もう一度保存', () => { download(it.blob, it.name, true); });
+    if (canShareFile(libFile(it))) bt('共有', () => shareItem(it));
     bt('削除', async () => { if (!confirm('「' + it.name + '」をこの一覧から消しますか？\n（ダウンロードに保存したファイルは消えません）')) return; try { await store('readwrite', st => st.delete(it.id)); } catch (e) {} openLib(); });
     ul.append(li);
   }
