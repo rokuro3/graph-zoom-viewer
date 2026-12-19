@@ -581,7 +581,8 @@ const isIOS = /iPad|iPhone|iPod/.test(UA) || (/Macintosh/.test(UA) && navigator.
 const isAndroid = /Android/.test(UA);
 // step by step from the home screen, so nobody mistakes 「ファイル」 for a button inside this page
 // the browser may ask before it really saves; until it is answered, nothing is in the folder
-const confirmNote = what => '<span class="confirm">⚠ ' + what + (what.endsWith('が') ? '' : 'と') + '出たら、<b>「ダウンロード」</b>（または「保存」）を押してください。押さないと保存されません。</span>';
+// most phones save at once without asking; only some ask first, so the note is written for the case where something does appear
+const confirmNote = what => '<span class="confirm">何も出なければ、もう保存されています。' + what + (what.endsWith('が') ? '' : 'と') + '出た場合だけ、<b>「ダウンロード」</b>（または「保存」）を押してください。</span>';
 const steps = a =>'<ol class="steps">' + a.map(s => '<li>' + s + '</li>').join('') + '</ol>';
 // first choice for audio: the phone's own file picker (the same as 「端末の他の場所から開く」), which works on iPhone and Android alike
 // and shows the Downloads folder; second choice: from the home screen into the phone's file app
