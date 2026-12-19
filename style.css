@@ -113,4 +113,4 @@ dialog.lib::backdrop{background:rgba(0,0,0,.55)}
 .libList .sub{font-size:13px;color:var(--mute)}
 .libList button{min-height:40px;padding:0 12px;font-size:14px}
 .libImg{display:block;width:100%;border-radius:10px;margin:8px 0}
-.libFoot{margin-top:8px}
+.libFoot{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px}

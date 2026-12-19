@@ -590,16 +590,18 @@ function whereText(audio) {
   else if (isIOS) { note = confirmNote('「ダウンロードしますか？」や「ダウンロード」ボタンが'); path = [home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']; }
   else if (isAndroid) { note = confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が'); path = [home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']; }
   else return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
-  if (!audio) return note + '見つけ方：' + steps(path);
-  return note + '見つけ方：下の<b>「端末の他の場所から開く」</b>を押すと、スマホのファイルを選ぶ画面が開きます。保存した音声はそこの「ダウンロード」などから選べます。'
+  const what = audio ? '音声' : '画像', ask = isIOS && !audio ? '（「写真」と「ファイル」を聞かれたら<b>「ファイル」</b>）' : '';
+  return note + '見つけ方：下の<b>「端末の他の場所から開く」</b>を押すと、スマホのファイルを選ぶ画面が開きます' + ask + '。保存した' + what + 'はそこの「ダウンロード」などから選べます。'
     + '<br>または：' + steps(path);
 }
-$('savedPick').onclick = () => { $('saved').hidden = true; $('file').click(); };   // straight from the tap, as iPhone requires
+let savedAudio = true;
+// straight from the tap, as iPhone requires: audio opens in the viewer, an image is shown inside the app
+$('savedPick').onclick = () => { $('saved').hidden = true; $(savedAudio ? 'file' : 'fileImg').click(); };
 let savedTimer = 0;
 function showSaved(name, audio) {
   $('savedName').textContent = name;
   $('savedWhere').innerHTML = whereText(audio) + 'このアプリの「保存した記録」からも開けます。';
-  $('savedPick').hidden = !audio || !(isIOS || isAndroid);
+  savedAudio = audio; $('savedPick').hidden = !(isIOS || isAndroid);
   $('saved').hidden = false;
   clearTimeout(savedTimer); savedTimer = setTimeout(() => $('saved').hidden = true, 30000);
 }
@@ -683,6 +685,14 @@ $('bLib').onclick = openLib;
 // (decided without waiting, because iPhone only opens the picker straight from a tap)
 $('bOpen').onclick = () => { if (libCount > 0) openLib(); else $('file').click(); };
 $('libOther').onclick = () => { $('lib').close(); $('file').click(); };
+// an image from anywhere on the phone, shown in the list's picture area (the viewer itself only reads audio)
+$('libOtherImg').onclick = () => $('fileImg').click();
+async function showPicked(f) {
+  if (!f || !/^image\//.test(f.type || '')) { if (f) setStatus('画像ではないので表示できません。'); return; }
+  await openLib();
+  libUrl = URL.createObjectURL(f); $('libImg').src = libUrl; $('libImg').hidden = false; $('libImg').scrollIntoView({ block: 'nearest' });
+}
+$('fileImg').onchange = async e => { await showPicked(e.target.files[0]); e.target.value = ''; };
 // MP3 encoder (vendor/lamejs.iife.js) is loaded only the first time an MP3 is saved
 let lameP = null;
 function loadLame() {
