@@ -233,7 +233,7 @@ function drawMeter(v) {
   $('mClip').classList.toggle('on', lvClip > 0);
 }
 function setStatus(html) { $('status').innerHTML = html; }
-const LOCKED = ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare', 'file', 'bOpen'];
+const LOCKED = ['dur', 'fft', 'bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'file', 'bOpen'];
 const LIVE_SECS = 60;   // rolling buffer while the mic is on but not recording
 let keptS = null;       // the last recording, shown again when the mic is turned off without recording
 function onSamples(buf) {
@@ -305,7 +305,7 @@ function micOff() {
   state = 'idle'; closeMic();
   S = keptS; keptS = null; hist = []; tapT = null;
   if (S) { fullTime(); clampV(); setStatus('マイク入力を停止しました。前回の録音を表示しています。'); }
-  else { for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = true; setStatus('マイク入力を停止しました。'); }
+  else { for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2']) $(id).disabled = true; setStatus('マイク入力を停止しました。'); }
   dirtyOv = true; readout(); fmtNote(); draw();
 }
 // start saving from now on (turns the mic on first if needed)
@@ -350,7 +350,7 @@ async function analyse(samples, len, sr, meta) {
   state = 'idle';
   if (old) { V.f0 = old.f0; V.f1 = old.f1; }
   fullTime(); clampV(); dirtyOv = true; tapT = null; readout();
-  for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2', 'bShare']) $(id).disabled = false; selUI();
+  for (const id of ['bPlay', 'bSave', 'bSaveView', 'bShot', 'bShot2']) $(id).disabled = false; selUI();
   if ($('autoB').checked) autoLevel();
   setStatus(dur().toFixed(1) + ' 秒（' + sr + ' Hz）'); fmtNote();
   resText(); draw();
@@ -758,12 +758,7 @@ const imgType = () => $('ifmt').value === 'png' ? 'image/png' : 'image/jpeg';
 const shotName = () => base() + `_${sec(V.t0)}-${sec(V.t1)}s` + ($('ifmt').value === 'png' ? '.png' : '.jpg');
 async function saveShot() { if (!S || !S.frames) return; download(await shotBlob(), shotName()); }
 $('bShot').onclick = saveShot; $('bShot2').onclick = saveShot;
-try { if (navigator.canShare && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) $('bShare').hidden = false; } catch (e) {}
-$('bShare').onclick = async () => {
-  if (!S || !S.frames) return;
-  try { await navigator.share({ files: [new File([await shotBlob()], shotName(), { type: imgType() })], title: '声紋' }); }
-  catch (e) { if (e.name !== 'AbortError') setStatus('共有できませんでした。「声紋を画像で保存」を使ってください。'); }
-};
+// sharing (image or audio) is done from 「保存した記録」, the same way for both
 async function loadFile(f) {
   if (!f) return;
   if (state !== 'idle') { setStatus('マイク入力中・録音中はファイルを開けません。先に止めてください。'); return; }
