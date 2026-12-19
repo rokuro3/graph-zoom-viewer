@@ -584,7 +584,7 @@ function whereText() {
   const home = 'このページを離れて、<b>ホーム画面</b>に戻ります', app = 'ホーム画面にある、<b>青いフォルダの絵の「ファイル」アプリ</b>を開きます';
   if (isIOS && /CriOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Chrome」</b>の中にあります']);
   if (isIOS && /FxiOS/.test(UA)) return '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「このiPhone内」→<b>「Firefox」</b>の中にあります']);
-  if (isIOS) return confirmNote('「ダウンロードしますか？」') + '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
+  if (isIOS) return confirmNote('「ダウンロードしますか？」や「ダウンロード」ボタンが') + '見つけ方：' + steps([home, app, '画面の下の「ブラウズ」→「iCloud Drive」→<b>「ダウンロード」</b>の中にあります（ないときは「このiPhone内」→「ダウンロード」）']);
   if (isAndroid) return confirmNote('「ダウンロードしますか？」や保存先を選ぶ画面が') + '見つけ方：' + steps([home, 'ホーム画面かアプリの一覧にある、<b>「ファイル」（または「Files」）アプリ</b>を開きます', '<b>「ダウンロード」</b>の中にあります']);
   return 'パソコンの<b>「ダウンロード」</b>フォルダに入っています。';
 }
