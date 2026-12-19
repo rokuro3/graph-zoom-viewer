@@ -56,8 +56,9 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .presets{display:flex;flex-wrap:wrap;gap:6px}
 .presets button{padding:0 12px}
 .num,.sel,.rng{font-size:14px;color:var(--mute);display:flex;align-items:center;gap:6px}
-input[type=number],select{font:16px Figtree,"Noto Sans JP",sans-serif;min-height:44px;padding:0 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
+input[type=number],input[type=text],select{font:16px Figtree,"Noto Sans JP",sans-serif;min-height:44px;padding:0 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 input[type=number]{width:100px;text-align:right}
+#saveName{flex:1 1 220px;min-width:0}
 input[type=range]{width:min(42vw,200px);accent-color:var(--acc);min-height:44px}
 output{min-width:4.5em;color:var(--ink);font-variant-numeric:tabular-nums}
 .note{font-size:13px;color:var(--mute)}

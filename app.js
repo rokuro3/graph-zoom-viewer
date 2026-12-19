@@ -313,7 +313,7 @@ async function startRec() {
   if (state === 'idle' && !(await micOn())) return;
   if (state !== 'live') return;
   S = newStore(actx.sampleRate, Math.round(+$('dur').value * actx.sampleRate), +$('fft').value);
-  keptS = null; hist = []; resetLevels();
+  keptS = null; hist = []; resetLevels(); $('saveName').value = '';   // a new recording starts without a name
   state = 'rec';
   $('bMic').disabled = true; $('dur').disabled = true;
   $('bRec').classList.add('on'); $('bRec').querySelector('span').textContent = '録音停止';
@@ -539,7 +539,10 @@ const when = d => `${d.getFullYear()}/${p2(d.getMonth() + 1)}/${p2(d.getDate())}
 // file names start with the app name and the recording time, so they are easy to find in the Downloads folder
 const PREFIX = '声紋ビューア_';
 const clean = s => s.replace(/[\\/:*?"<>|\s]+/g, '_');
-const base = () => S.name && S.name.startsWith(PREFIX) ? clean(S.name) : PREFIX + stamp(S.at) + (S.name ? '_' + clean(S.name) : '');
+// the name typed beside 「保存」 (e.g. the bird) is added to every file saved from this recording
+const tag = () => { const v = clean($('saveName').value.trim()); return v ? '_' + v : ''; };
+const base0 = () => S.name && S.name.startsWith(PREFIX) ? clean(S.name) : PREFIX + stamp(S.at) + (S.name ? '_' + clean(S.name) : '');
+const base = () => { const b = base0(), t = tag(); return t && !b.includes(t) ? b + t : b; };
 const sec = t => t.toFixed(2);
 function selUI() {
   $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
@@ -671,6 +674,15 @@ async function openLib() {
     if (it.kind === 'audio') bt('開く', () => { $('lib').close(); loadFile(new File([it.blob], it.name, { type: it.type, lastModified: it.at })); });
     else bt('見る', () => { if (libUrl) URL.revokeObjectURL(libUrl); libUrl = URL.createObjectURL(it.blob); $('libImg').src = libUrl; $('libImg').hidden = false; $('libImg').scrollIntoView({ block: 'nearest' }); });
     bt('もう一度保存', () => { download(it.blob, it.name, true); });
+    bt('名前を変える', async () => {
+      const m = it.name.match(/^(.*?)(\.[^.]+)?$/), ext = m[2] || '';
+      const v = prompt('新しい名前（この一覧と、これから保存・共有するファイルの名前が変わります）', m[1]);
+      if (v === null) return;
+      const nn = clean(v.trim()); if (!nn) return;
+      it.name = uniqueName(nn + ext);
+      try { await store('readwrite', st => st.put(it)); } catch (e) {}
+      openLib();
+    });
     if (canShareFile(libFile(it))) bt('共有', () => shareItem(it));
     bt('削除', async () => { if (!confirm('「' + it.name + '」をこの一覧から消しますか？\n（ダウンロードに保存したファイルは消えません）')) return; try { await store('readwrite', st => st.delete(it.id)); } catch (e) {} openLib(); });
     ul.append(li);
