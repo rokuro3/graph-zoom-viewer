@@ -168,6 +168,11 @@ function draw() {
     const x = px(tapT), y = py(tapF); ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.moveTo(P.l, y); ctx.lineTo(P.l + P.w, y); ctx.stroke(); ctx.setLineDash([]);
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.stroke(); ctx.lineWidth = 1;
   }
+  if (S && S.joins && S.joins.length) {   // where a cut joined two parts
+    ctx.strokeStyle = 'rgba(120,255,170,.9)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 5]); ctx.beginPath();
+    for (const t of S.joins) { const x = px(t); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); }
+    ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+  }
   if (sel) { const x0 = px(sel.a), x1 = px(sel.b); ctx.fillStyle = 'rgba(91,147,255,.22)'; ctx.fillRect(x0, P.t, x1 - x0, P.h); ctx.strokeStyle = '#5b93ff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x0, P.t); ctx.lineTo(x0, P.t + P.h); ctx.moveTo(x1, P.t); ctx.lineTo(x1, P.t + P.h); ctx.stroke(); ctx.lineWidth = 1; }
   if (playT != null) { const x = px(playT); ctx.strokeStyle = '#ff4136'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, P.t); ctx.lineTo(x, P.t + P.h); ctx.stroke(); }
   if (g && g.k === 'pinch') {
@@ -190,6 +195,7 @@ function drawOv() {
   const D = Math.max(dur(), 0.05), l = V.t0 / D * w, r = V.t1 / D * w;
   octx.fillStyle = 'rgba(5,6,10,.55)'; octx.fillRect(0, 0, l, h); octx.fillRect(r, 0, w - r, h);
   octx.strokeStyle = '#5b93ff'; octx.lineWidth = 2; octx.strokeRect(l + 1, 1, Math.max(2, r - l - 2), h - 2);
+  if (S.joins) { octx.fillStyle = 'rgba(120,255,170,.9)'; for (const t of S.joins) octx.fillRect(t / D * w - 1, 0, 2, h); }
   if (sel) { octx.fillStyle = 'rgba(91,147,255,.45)'; octx.fillRect(sel.a / D * w, 0, Math.max(2, (sel.b - sel.a) / D * w), h); }
   if (playT != null) { octx.fillStyle = '#ff4136'; octx.fillRect(playT / D * w - 1, 0, 2, h); }
 }
@@ -352,7 +358,7 @@ async function analyse(samples, len, sr, meta) {
   state = 'proc';
   dropTrims();   // a trim cannot be undone across a new analysis
   const old = S ? { f0: V.f0, f1: V.f1 } : null;
-  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; S.edited = meta.edited || 0; }
+  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; S.edited = meta.edited || 0; S.joins = meta.joins || []; }
   while (computeFrames(300)) { setStatus('解析中 ' + Math.round(S.frames / S.capFrames * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
   state = 'idle';
   if (old) { V.f0 = old.f0; V.f1 = old.f1; }
@@ -508,13 +514,13 @@ $('bMon').onclick = () => {
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
 function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
 $('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box'); $('mSel').onclick = () => setMode('sel');
-// 「一つ戻る」 goes back one step, newest first: a zoom or move, or a trim (then the recording before it comes back)
+// 「一つ戻る」 goes back one step, newest first: a zoom or move, or a trim or cut (then the recording before it comes back)
 $('bUndo').onclick = () => {
   const h = hist.pop(); if (!h) return;
   if (h.trim) { if (state !== 'idle') { hist.push(h); return; } undoTrim(h); return; }
   V = h; clampV(); dirtyOv = true; req();
 };
-$('bTrim').onclick = () => trimSel();
+$('bTrim').onclick = () => trimSel(); $('bCut').onclick = () => cutSel();
 $('bAll').onclick = () => { push(); fullTime(); V.f0 = logF ? LOGMIN : 0; V.f1 = nyq(); clampV(); dirtyOv = true; req(); };
 const PRESETS = [[0, 1000, '〜1k'], [0, 2000, '〜2k'], [0, 5000, '〜5k'], [0, 10000, '〜10k'], [0, Infinity, '全帯域']];
 for (const [a, b, l] of PRESETS) {
@@ -541,7 +547,7 @@ function autoLevel() {
 $('bAuto').onclick = () => { autoLevel(); save(); };
 $('autoB').onchange = () => { save(); if ($('autoB').checked) autoLevel(); };
 setInterval(() => { if ($('autoB').checked && !gesturing && state !== 'proc') autoLevel(); }, 2000);
-$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name, edited: S.edited }); };
+$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name, edited: S.edited, joins: S.joins }); };
 $('dur').onchange = save;
 $('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); if (mGain) mGain.gain.setTargetAtTime(monGainVal(), actx.currentTime, 0.05); };
 $('volSave').onchange = save;
@@ -559,7 +565,7 @@ const base = () => { const b = base0(), t = tag(); return t && !b.includes(t) ? 
 const sec = t => t.toFixed(2);
 function selUI() {
   $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
-  $('bTrim').disabled = !sel || state !== 'idle';
+  $('bTrim').disabled = $('bCut').disabled = !sel || state !== 'idle';
   if (sel) $('selTxt').textContent = sec(sel.a) + '〜' + sec(sel.b) + ' 秒（' + sec(sel.b - sel.a) + ' 秒）';
 }
 $('bSelClear').onclick = () => { sel = null; selUI(); req(); };
@@ -585,21 +591,64 @@ function trimSel() {
   const from = i0 / hop, n = Math.max(0, Math.min(old.frames - from, T.capFrames));
   T.spec.set(old.spec.subarray(from * T.bins, (from + n) * T.bins), 0); T.frames = n;
   while (T.frames < T.capFrames && T.frames * hop + N <= T.len) { T.fft(T.samples, T.frames * hop, T.spec, T.frames * T.bins); T.frames++; }
-  hist.push({ trim: true, S: old, V: { ...V }, sel: { ...sel } });
-  // only the last few trims can be undone; the steps before the oldest of them go too
-  const at = hist.reduce((a, h, i) => h.trim ? a.concat(i) : a, []);
-  if (at.length > UNDO_TRIMS) hist = hist.slice(at[at.length - UNDO_TRIMS]);
   const a = i0 / old.sr, b = i1 / old.sr;
+  T.joins = (old.joins || []).map(t => t - a).filter(t => t > 0.001 && t < len / old.sr - 0.001);
+  keepEdit('trim', old);
   S = T; sel = null; tapT = null; selUI(); readout();
   fullTime(); clampV(); dirtyOv = true;
   setStatus(sec(a) + '〜' + sec(b) + ' 秒（' + sec(b - a) + ' 秒）だけを残しました。「一つ戻る」で元に戻せます。');
   draw();
 }
-// back to the recording before a trim, with the kept range selected again
+// the recording before an edit goes into the undo history; only the last few edits can be undone,
+// and the steps before the oldest of them go too
+function keepEdit(kind, old) {
+  hist.push({ trim: true, kind, S: old, V: { ...V }, sel: { ...sel } });
+  const at = hist.reduce((a, h, i) => h.trim ? a.concat(i) : a, []);
+  if (at.length > UNDO_TRIMS) hist = hist.slice(at[at.length - UNDO_TRIMS]);
+}
+// cutting: delete the selected time range and join the sound before and after it, e.g. the silence
+// between two calls, so both can be zoomed and compared together. The selection goes away and the
+// join is marked with a dashed line. The cut is widened to whole FFT hops (a few ms), so all of the
+// selection goes; the spectrogram on both sides is reused and only the frames across the join are computed again.
+function cutSel() {
+  if (!sel || !S || !S.len || state !== 'idle') return;
+  const old = S, hop = old.hop, N = old.N, D = dur();
+  const i0 = Math.max(0, Math.min(old.len, Math.floor(sel.a * old.sr / hop) * hop));
+  const i1 = sel.b >= D - 1e-6 ? old.len : Math.max(i0, Math.min(old.len, Math.ceil(sel.b * old.sr / hop) * hop));
+  const L = i1 - i0, len = old.len - L;
+  if (L <= 0) return;
+  if (len < Math.max(N, Math.round(0.2 * old.sr))) { setStatus('全部（またはほとんど全部）は削除できません。残したい部分を外して選び直してください。'); return; }
+  stopPlay();
+  const T = newStore(old.sr, len, N);
+  T.at = old.at; T.name = old.name; T.edited = (old.edited || 0) + 1;
+  T.samples.set(old.samples.subarray(0, i0), 0); T.samples.set(old.samples.subarray(i1, old.len), i0); T.len = len;
+  // frames entirely before the cut are unchanged
+  const head = i0 >= N ? Math.min(old.frames, Math.floor((i0 - N) / hop) + 1) : 0;
+  T.spec.set(old.spec.subarray(0, head * T.bins), 0); T.frames = head;
+  const fill = until => { while (T.frames < until && T.frames < T.capFrames && T.frames * hop + N <= T.len) { T.fft(T.samples, T.frames * hop, T.spec, T.frames * T.bins); T.frames++; } };
+  // frames that overlap the join are computed again
+  fill(i0 / hop);
+  // frames entirely after the cut are the old ones, moved earlier
+  if (L % hop === 0 && T.frames === i0 / hop) {
+    const from = (i0 + L) / hop, n = Math.min(old.frames - from, T.capFrames - T.frames);
+    if (n > 0) { T.spec.set(old.spec.subarray(from * T.bins, (from + n) * T.bins), T.frames * T.bins); T.frames += n; }
+  }
+  fill(Infinity);
+  const a = i0 / old.sr, b = i1 / old.sr, D2 = len / old.sr;
+  T.joins = (old.joins || []).filter(t => t < a || t > b).map(t => t > b ? t - (b - a) : t);
+  if (a > 0.001 && a < D2 - 0.001) T.joins.push(a);
+  T.joins.sort((x, y) => x - y);
+  keepEdit('cut', old);
+  S = T; sel = null; tapT = null; selUI(); readout();
+  clampV(); dirtyOv = true;
+  setStatus(sec(a) + '〜' + sec(b) + ' 秒（' + sec(b - a) + ' 秒）を削除して前後をつなぎました。残り ' + dur().toFixed(1) + ' 秒。「一つ戻る」で元に戻せます。');
+  draw();
+}
+// back to the recording before a trim or cut, with the range selected again
 function undoTrim(t) {
   stopPlay(); S = t.S; V = { ...t.V }; sel = t.sel; tapT = null; selUI(); readout();
   clampV(); dirtyOv = true;
-  setStatus('トリミングを戻しました。' + dur().toFixed(1) + ' 秒');
+  setStatus((t.kind === 'cut' ? '削除' : 'トリミング') + 'を戻しました。' + dur().toFixed(1) + ' 秒');
   draw();
 }
 function wavBlob(t0, t1) {
@@ -812,7 +861,7 @@ function shotBlob() {
     else lines.push({ t: t.join('　'), big: true });
   }
   lines.push({ t: `表示 ${sec(V.t0)}〜${sec(V.t1)} 秒・${Math.round(V.f0)}〜${Math.round(V.f1)} Hz${logF ? '（対数目盛）' : ''}・FFT ${S.N}` });
-  lines.push({ t: `録音 ${when(S.at)}・全長 ${sec(dur())} 秒・${S.sr} Hz` + (S.name ? '・' + S.name : '') + (S.edited ? '・トリミング済み' : '') + (sel ? `・選択 ${sec(sel.a)}〜${sec(sel.b)} 秒` : '') });
+  lines.push({ t: `録音 ${when(S.at)}・全長 ${sec(dur())} 秒・${S.sr} Hz` + (S.name ? '・' + S.name : '') + (S.edited ? '・編集済み（トリミング・削除）' : '') + (sel ? `・選択 ${sec(sel.a)}〜${sec(sel.b)} 秒` : '') });
   const pad = 12 * k, lh = 24 * k, head = pad * 2 + lh * lines.length;
   const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height + head;
   const x = c.getContext('2d'); x.fillStyle = '#05060a'; x.fillRect(0, 0, c.width, c.height);
