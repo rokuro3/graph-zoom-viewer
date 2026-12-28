@@ -221,6 +221,9 @@ let actx = null, stream = null, node = null, srcNode = null, monOn = false, wake
 let mGain = null, mSw = null, monPeak = 0;
 // input diagnostics: level and clipping
 let lvPeak = 0, lvClip = 0, lvRecent = 0;
+// the number beside 「レベル」 is the highest level of the last 0.5 s, renewed every 0.5 s (a number that changes every frame cannot be read)
+const LV_EVERY = 500;
+let lvHalf = 0, lvShown = 0, lvAt = 0;
 const CLIP = 0.98;
 const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(2048);this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===this.b.length){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}registerProcessor('cap',Cap);`;
 // level meter: bar = current level (linear, same % as the text), line = peak hold, lamp = clipping occurred
@@ -240,7 +243,7 @@ function onSamples(buf) {
   if (!isLive()) return;
   if (state === 'live' && S.samples.length - S.len < buf.length) dropOldest();
   const room = S.samples.length - S.len, n = Math.min(room, buf.length);
-  for (let i = 0; i < n; i++) { const x = Math.abs(buf[i]); if (x > lvRecent) lvRecent = x; if (x >= CLIP) lvClip++; }
+  for (let i = 0; i < n; i++) { const x = Math.abs(buf[i]); if (x > lvRecent) lvRecent = x; if (x > lvHalf) lvHalf = x; if (x >= CLIP) lvClip++; }
   S.samples.set(buf.subarray(0, n), S.len); S.len += n;
   computeFrames(); dirtyOv = true;
   if (state === 'rec' && S.len >= S.samples.length) stopRec();
@@ -252,7 +255,7 @@ function dropOldest() {
   S.spec.copyWithin(0, df * S.bins, S.frames * S.bins); S.frames = Math.max(0, S.frames - df);
 }
 function liveStore() { return newStore(actx.sampleRate, Math.round(LIVE_SECS * actx.sampleRate), +$('fft').value); }
-function resetLevels() { lvPeak = 0; lvClip = 0; lvRecent = 0; mHold = 0; drawMeter(0); }
+function resetLevels() { lvPeak = 0; lvClip = 0; lvRecent = 0; lvHalf = 0; lvShown = 0; lvAt = performance.now(); mHold = 0; drawMeter(0); }
 // turn the mic input on: live voiceprint + level meter, nothing is kept until recording starts
 async function micOn() {
   stopPlay();
@@ -263,7 +266,7 @@ async function micOn() {
   actx = new (window.AudioContext || window.webkitAudioContext)();
   await actx.resume();
   keptS = S && S.len && state === 'idle' ? S : keptS;
-  trims = [];
+  dropTrims();
   S = liveStore();
   srcNode = actx.createMediaStreamSource(stream);
   const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
@@ -326,7 +329,9 @@ function loopLive() {
   if (lvRecent > lvPeak) lvPeak = lvRecent;
   monPeak = Math.max(lvRecent, monPeak * 0.995);
   if (mGain && $('vol').value === 'auto') { const g = monGainVal(), c = mGain.gain.value; mGain.gain.setTargetAtTime(g, actx.currentTime, g < c ? 0.03 : 0.8); }
-  const pct = Math.round(lvRecent * 100); drawMeter(lvRecent); lvRecent *= 0.9;
+  const now = performance.now();
+  if (now - lvAt >= LV_EVERY) { lvShown = lvHalf; lvHalf = 0; lvAt = now; }
+  const pct = Math.round(lvShown * 100); drawMeter(lvRecent); lvRecent *= 0.9;
   const lv = '　レベル ' + pct + '%' + (lvClip ? '　<b style="color:#e33">音割れ ' + lvClip + '</b>' : '');
   setStatus(state === 'rec' ? '<b>録音中</b> ' + t.toFixed(1) + ' / ' + D + ' 秒' + lv : '<b>マイク入力中</b>（まだ録音していません）' + lv);
   draw(); requestAnimationFrame(loopLive);
@@ -345,7 +350,7 @@ function stopRec() {
 // re-analyse whole recording (FFT size change / file load)
 async function analyse(samples, len, sr, meta) {
   state = 'proc';
-  trims = [];   // a trim cannot be undone across a new analysis
+  dropTrims();   // a trim cannot be undone across a new analysis
   const old = S ? { f0: V.f0, f1: V.f1 } : null;
   S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; S.edited = meta.edited || 0; }
   while (computeFrames(300)) { setStatus('解析中 ' + Math.round(S.frames / S.capFrames * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
@@ -503,8 +508,13 @@ $('bMon').onclick = () => {
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
 function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
 $('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box'); $('mSel').onclick = () => setMode('sel');
-$('bUndo').onclick = () => { const h = hist.pop(); if (!h) return; V = h; clampV(); dirtyOv = true; req(); };
-$('bTrim').onclick = () => trimSel(); $('bTrimUndo').onclick = () => undoTrim();
+// 「一つ戻る」 goes back one step, newest first: a zoom or move, or a trim (then the recording before it comes back)
+$('bUndo').onclick = () => {
+  const h = hist.pop(); if (!h) return;
+  if (h.trim) { if (state !== 'idle') { hist.push(h); return; } undoTrim(h); return; }
+  V = h; clampV(); dirtyOv = true; req();
+};
+$('bTrim').onclick = () => trimSel();
 $('bAll').onclick = () => { push(); fullTime(); V.f0 = logF ? LOGMIN : 0; V.f1 = nyq(); clampV(); dirtyOv = true; req(); };
 const PRESETS = [[0, 1000, '〜1k'], [0, 2000, '〜2k'], [0, 5000, '〜5k'], [0, 10000, '〜10k'], [0, Infinity, '全帯域']];
 for (const [a, b, l] of PRESETS) {
@@ -550,16 +560,15 @@ const sec = t => t.toFixed(2);
 function selUI() {
   $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
   $('bTrim').disabled = !sel || state !== 'idle';
-  $('bTrimUndo').disabled = !trims.length || state !== 'idle';
   if (sel) $('selTxt').textContent = sec(sel.a) + '〜' + sec(sel.b) + ' 秒（' + sec(sel.b - sel.a) + ' 秒）';
 }
 $('bSelClear').onclick = () => { sel = null; selUI(); req(); };
 // trimming: keep only the selected time range, so the call fills the screen. The selection goes away.
 // The cut is widened to whole FFT hops (a few ms), so all of the selection stays and the spectrogram
 // is reused as it is (instant even for long recordings).
-// The recording before each trim is kept, so 「トリミングを戻す」 brings it back (the last few times).
-const UNDO_TRIMS = 5;   // each keeps a copy of the recording
-let trims = [];
+// The recording before each trim is kept in the same history as zooming, so 「一つ戻る」 brings it back.
+const UNDO_TRIMS = 5;   // how many trims can be undone (each keeps a copy of the recording)
+const dropTrims = () => { hist = hist.filter(h => !h.trim); };
 function trimSel() {
   if (!sel || !S || !S.len || state !== 'idle') return;
   const old = S, hop = old.hop, N = old.N, D = dur();
@@ -576,19 +585,21 @@ function trimSel() {
   const from = i0 / hop, n = Math.max(0, Math.min(old.frames - from, T.capFrames));
   T.spec.set(old.spec.subarray(from * T.bins, (from + n) * T.bins), 0); T.frames = n;
   while (T.frames < T.capFrames && T.frames * hop + N <= T.len) { T.fft(T.samples, T.frames * hop, T.spec, T.frames * T.bins); T.frames++; }
-  trims.push({ S: old, V: { ...V }, sel: { ...sel } }); if (trims.length > UNDO_TRIMS) trims.shift();
+  hist.push({ trim: true, S: old, V: { ...V }, sel: { ...sel } });
+  // only the last few trims can be undone; the steps before the oldest of them go too
+  const at = hist.reduce((a, h, i) => h.trim ? a.concat(i) : a, []);
+  if (at.length > UNDO_TRIMS) hist = hist.slice(at[at.length - UNDO_TRIMS]);
   const a = i0 / old.sr, b = i1 / old.sr;
-  S = T; sel = null; tapT = null; hist = []; selUI(); readout();
+  S = T; sel = null; tapT = null; selUI(); readout();
   fullTime(); clampV(); dirtyOv = true;
-  setStatus(sec(a) + '〜' + sec(b) + ' 秒（' + sec(b - a) + ' 秒）だけを残しました。「トリミングを戻す」で元に戻せます。');
+  setStatus(sec(a) + '〜' + sec(b) + ' 秒（' + sec(b - a) + ' 秒）だけを残しました。「一つ戻る」で元に戻せます。');
   draw();
 }
-// back to the recording before the last trim, with the kept range selected again
-function undoTrim() {
-  const t = trims.pop(); if (!t || state !== 'idle') { if (t) trims.push(t); return; }
-  stopPlay(); S = t.S; V = t.V; sel = t.sel; tapT = null; hist = []; selUI(); readout();
+// back to the recording before a trim, with the kept range selected again
+function undoTrim(t) {
+  stopPlay(); S = t.S; V = { ...t.V }; sel = t.sel; tapT = null; selUI(); readout();
   clampV(); dirtyOv = true;
-  setStatus('トリミングを戻しました。' + dur().toFixed(1) + ' 秒' + (trims.length ? '（あと ' + trims.length + ' 回戻せます）' : ''));
+  setStatus('トリミングを戻しました。' + dur().toFixed(1) + ' 秒');
   draw();
 }
 function wavBlob(t0, t1) {
