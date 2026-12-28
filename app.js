@@ -263,6 +263,7 @@ async function micOn() {
   actx = new (window.AudioContext || window.webkitAudioContext)();
   await actx.resume();
   keptS = S && S.len && state === 'idle' ? S : keptS;
+  hist = hist.filter(h => !h.S);
   S = liveStore();
   srcNode = actx.createMediaStreamSource(stream);
   const sink = actx.createGain(); sink.gain.value = 0; sink.connect(actx.destination);
@@ -344,8 +345,9 @@ function stopRec() {
 // re-analyse whole recording (FFT size change / file load)
 async function analyse(samples, len, sr, meta) {
   state = 'proc';
+  hist = hist.filter(h => !h.S);   // a deletion cannot be undone across a new analysis
   const old = S ? { f0: V.f0, f1: V.f1 } : null;
-  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; }
+  S = newStore(sr, len, +$('fft').value); S.samples.set(samples.subarray(0, len)); S.len = len; if (meta) { S.at = meta.at; S.name = meta.name; S.edited = meta.edited || 0; }
   while (computeFrames(300)) { setStatus('解析中 ' + Math.round(S.frames / S.capFrames * 100) + '%'); await new Promise(r => setTimeout(r, 0)); }
   state = 'idle';
   if (old) { V.f0 = old.f0; V.f1 = old.f1; }
@@ -501,7 +503,17 @@ $('bMon').onclick = () => {
 $('bPlay').onclick = () => psrc ? stopPlay() : startPlay();
 function setMode(m) { mode = m; $('mPan').setAttribute('aria-pressed', m === 'pan'); $('mBox').setAttribute('aria-pressed', m === 'box'); $('mSel').setAttribute('aria-pressed', m === 'sel'); }
 $('mPan').onclick = () => setMode('pan'); $('mBox').onclick = () => setMode('box'); $('mSel').onclick = () => setMode('sel');
-$('bUndo').onclick = () => { const h = hist.pop(); if (!h) return; V = h; clampV(); dirtyOv = true; req(); };
+$('bUndo').onclick = () => {
+  const h = hist.pop(); if (!h) return;
+  const { S: s0, sel: sl, ...v } = h;
+  if (s0) {   // undo a deletion: the recording before the cut comes back, with the deleted range selected again
+    if (state !== 'idle') { hist.push(h); return; }
+    stopPlay(); S = s0; sel = sl || null; tapT = null; selUI(); readout();
+    setStatus('削除を取り消しました。' + dur().toFixed(1) + ' 秒');
+  }
+  V = v; clampV(); dirtyOv = true; req();
+};
+$('bDelSel').onclick = () => deleteSel();
 $('bAll').onclick = () => { push(); fullTime(); V.f0 = logF ? LOGMIN : 0; V.f1 = nyq(); clampV(); dirtyOv = true; req(); };
 const PRESETS = [[0, 1000, '〜1k'], [0, 2000, '〜2k'], [0, 5000, '〜5k'], [0, 10000, '〜10k'], [0, Infinity, '全帯域']];
 for (const [a, b, l] of PRESETS) {
@@ -528,7 +540,7 @@ function autoLevel() {
 $('bAuto').onclick = () => { autoLevel(); save(); };
 $('autoB').onchange = () => { save(); if ($('autoB').checked) autoLevel(); };
 setInterval(() => { if ($('autoB').checked && !gesturing && state !== 'proc') autoLevel(); }, 2000);
-$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name }); };
+$('fft').onchange = () => { resText(); save(); if (S && S.len && state === 'idle') analyse(S.samples, S.len, S.sr, { at: S.at, name: S.name, edited: S.edited }); };
 $('dur').onchange = save;
 $('vol').onchange = () => { save(); if (pgain) pgain.gain.value = gainVal(); if (mGain) mGain.gain.setTargetAtTime(monGainVal(), actx.currentTime, 0.05); };
 $('volSave').onchange = save;
@@ -546,9 +558,49 @@ const base = () => { const b = base0(), t = tag(); return t && !b.includes(t) ? 
 const sec = t => t.toFixed(2);
 function selUI() {
   $('selInfo').hidden = !sel; $('bSaveSel').disabled = !sel || state === 'rec';
+  $('bDelSel').disabled = !sel || state !== 'idle';
   if (sel) $('selTxt').textContent = sec(sel.a) + '〜' + sec(sel.b) + ' 秒（' + sec(sel.b - sel.a) + ' 秒）';
 }
 $('bSelClear').onclick = () => { sel = null; selUI(); req(); };
+// delete the selected time range: the sound before and after it is joined, the selection goes away.
+// The cut is widened to whole FFT hops (a few ms), so all of the selection goes and the spectrogram on both sides is reused as it is;
+// only the few frames that straddle the join are computed again (instant even for long recordings).
+// The recording before the cut is kept in the undo history, so 「一つ戻る」 brings it back.
+const UNDO_CUTS = 5;   // how many deletions can be undone (each keeps a copy of the recording)
+function deleteSel() {
+  if (!sel || !S || !S.len || state !== 'idle') return;
+  const old = S, hop = old.hop, N = old.N, D = dur();
+  const i0 = Math.max(0, Math.min(old.len, Math.floor(sel.a * old.sr / hop) * hop));
+  const i1 = sel.b >= D - 1e-6 ? old.len : Math.max(i0, Math.min(old.len, Math.ceil(sel.b * old.sr / hop) * hop));
+  const L = i1 - i0, len = old.len - L;
+  if (L <= 0) return;
+  if (len < Math.max(N, Math.round(0.2 * old.sr))) { setStatus('全部（またはほとんど全部）は削除できません。残したい部分を外して選び直してください。'); return; }
+  stopPlay();
+  const T = newStore(old.sr, len, N);
+  T.at = old.at; T.name = old.name; T.edited = (old.edited || 0) + 1;
+  T.samples.set(old.samples.subarray(0, i0), 0); T.samples.set(old.samples.subarray(i1, old.len), i0); T.len = len;
+  // frames entirely before the cut are unchanged
+  const head = i0 >= N ? Math.min(old.frames, Math.floor((i0 - N) / hop) + 1) : 0;
+  T.spec.set(old.spec.subarray(0, head * T.bins), 0); T.frames = head;
+  const fill = until => { while (T.frames < until && T.frames < T.capFrames && T.frames * hop + N <= T.len) { T.fft(T.samples, T.frames * hop, T.spec, T.frames * T.bins); T.frames++; } };
+  // frames that overlap the join are computed again
+  fill(i0 / hop);
+  // frames entirely after the cut are the old ones, moved earlier
+  if (L % hop === 0 && T.frames === i0 / hop) {
+    const from = (i0 + L) / hop, n = Math.min(old.frames - from, T.capFrames - T.frames);
+    if (n > 0) { T.spec.set(old.spec.subarray(from * T.bins, (from + n) * T.bins), T.frames * T.bins); T.frames += n; }
+  }
+  fill(Infinity);
+  hist.push({ ...V, S: old, sel: { ...sel } });
+  // only the last few deletions can be undone; older undo steps go with them
+  const cuts = hist.reduce((a, h, i) => h.S ? a.concat(i) : a, []);
+  if (cuts.length > UNDO_CUTS) hist = hist.slice(cuts[cuts.length - UNDO_CUTS]);
+  const a = i0 / old.sr, b = i1 / old.sr;
+  S = T; sel = null; tapT = null; selUI(); readout();
+  clampV(); dirtyOv = true;
+  setStatus(sec(a) + '〜' + sec(b) + ' 秒（' + sec(b - a) + ' 秒）を削除しました。残り ' + dur().toFixed(1) + ' 秒。「一つ戻る」で元に戻せます。');
+  draw();
+}
 function wavBlob(t0, t1) {
   const i0 = Math.max(0, Math.floor(t0 * S.sr)), i1 = Math.min(S.len, Math.ceil(t1 * S.sr)), n = Math.max(0, i1 - i0);
   const b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
@@ -759,7 +811,7 @@ function shotBlob() {
     else lines.push({ t: t.join('　'), big: true });
   }
   lines.push({ t: `表示 ${sec(V.t0)}〜${sec(V.t1)} 秒・${Math.round(V.f0)}〜${Math.round(V.f1)} Hz${logF ? '（対数目盛）' : ''}・FFT ${S.N}` });
-  lines.push({ t: `録音 ${when(S.at)}・全長 ${sec(dur())} 秒・${S.sr} Hz` + (S.name ? '・' + S.name : '') + (sel ? `・選択 ${sec(sel.a)}〜${sec(sel.b)} 秒` : '') });
+  lines.push({ t: `録音 ${when(S.at)}・全長 ${sec(dur())} 秒・${S.sr} Hz` + (S.name ? '・' + S.name : '') + (S.edited ? '・一部削除して編集済み' : '') + (sel ? `・選択 ${sec(sel.a)}〜${sec(sel.b)} 秒` : '') });
   const pad = 12 * k, lh = 24 * k, head = pad * 2 + lh * lines.length;
   const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height + head;
   const x = c.getContext('2d'); x.fillStyle = '#05060a'; x.fillRect(0, 0, c.width, c.height);
