@@ -118,4 +118,4 @@ dialog.lib::backdrop{background:rgba(0,0,0,.55)}
 /* feedback by mail */
 .fb{display:grid;gap:6px;margin:16px 0 4px;padding-top:16px;border-top:1px solid var(--line)}
 .fb button{justify-self:start}
-#bDelSel:not(:disabled){border-color:var(--rec);color:var(--rec)}
+#bTrim:not(:disabled){border-color:var(--acc);color:var(--acc)}
